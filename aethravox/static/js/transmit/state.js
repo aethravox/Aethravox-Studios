@@ -3,6 +3,7 @@ export const S = {
     ws: null,
     localStream: null,
     peerConnections: new Map(),
+    pendingIce: new Map(),
     currentRoomName: null,
     currentConnId: null,
     chosenQuality: '480',

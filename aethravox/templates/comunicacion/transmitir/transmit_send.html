@@ -137,6 +137,7 @@
 <script>
 // ICE servers pasados desde el backend (STUN + opcional TURN).
 const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
+window.ICE_SERVERS = ICE_SERVERS;
 </script>
 <script type="module" src="/static/js/transmit/transmit_send_3.js"></script>
 {% endblock %}

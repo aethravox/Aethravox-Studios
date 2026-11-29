@@ -41,7 +41,7 @@
     {# ===== Fase 2: Viendo ===== #}
     <section class="transmit-view-card" id="receiver-view-card" hidden>
         <div class="transmit-view-video-wrap">
-            <video id="remote-video" autoplay playsinline></video>
+            <video id="remote-video" autoplay playsinline muted></video>
             <div class="transmit-view-placeholder" id="view-placeholder">
                 <div style="font-size:3rem">⏳</div>
                 <p>Esperando que el emisor comience la transmisión…</p>
@@ -111,6 +111,54 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
     let peerConnection = null;
     let remoteStream = null;
     let senderConnId = null;
+    let pendingIceCandidates = [];
+
+    try {
+        const roomParam = new URLSearchParams(location.search).get('room');
+        const roomInput = document.getElementById('room-name');
+        if (roomParam && roomInput && !roomInput.value) roomInput.value = roomParam;
+    } catch (_) {}
+
+    function ensurePeerConnection() {
+        if (peerConnection) return peerConnection;
+        peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+        peerConnection.ontrack = (e) => {
+            console.log('Track remoto recibido', e.streams);
+            remoteStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+            const v = document.getElementById('remote-video');
+            v.muted = true;
+            v.srcObject = remoteStream;
+            document.getElementById('view-placeholder').hidden = true;
+            v.hidden = false;
+            updateStatus('viendo transmisión', '#10b981');
+            v.play().catch(err => console.warn('autoplay:', err));
+        };
+
+        peerConnection.onicecandidate = (e) => {
+            if (e.candidate && ws && ws.readyState === 1 && senderConnId) {
+                ws.send(JSON.stringify({
+                    type: 'ice_candidate',
+                    to: senderConnId,
+                    candidate: e.candidate.toJSON(),
+                }));
+            }
+        };
+
+        peerConnection.onconnectionstatechange = () => {
+            if (!peerConnection) return;
+            const state = peerConnection.connectionState;
+            console.log('[PC] ' + state);
+            const stateEl = document.getElementById('conn-state');
+            if (stateEl) {
+                stateEl.textContent = state;
+                stateEl.style.color = state === 'connected' ? '#10b981' :
+                    state === 'failed' ? '#ef4444' : '#f59e0b';
+            }
+        };
+
+        return peerConnection;
+    }
 
     // ====== Conectar ======
     async function connectToRoom() {
@@ -142,7 +190,6 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
         ws.onclose = () => {
             console.log('WS cerrado');
             if (peerConnection) {
-                // Si la sala cerró abruptamente
                 showToast('Conexión perdida', 'warning');
                 leaveRoom();
             }
@@ -156,77 +203,30 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
     async function handleWs(d) {
         if (d.type === 'room_joined') {
             senderConnId = d.sender_conn_id;
+            pendingIceCandidates = [];
             document.getElementById('sender-display').textContent = d.sender_display || 'Emisor';
             updateStatus('esperando oferta…', '#f59e0b');
             showToast('Conectado a la sala. Esperando transmisión…', 'success');
-            // Habilitar botón de pedir control ahora que estamos en la sala.
             document.getElementById('request-control-btn').disabled = false;
-            // Crear PeerConnection vacío. Cuando llegue el offer, lo seteamos.
-            peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-
-            // Recibir track remoto
-            peerConnection.ontrack = (e) => {
-                console.log('Track remoto recibido', e.streams);
-                remoteStream = e.streams[0];
-                const v = document.getElementById('remote-video');
-                v.srcObject = remoteStream;
-                document.getElementById('view-placeholder').hidden = true;
-                v.hidden = false;
-                updateStatus('viendo transmisión', '#10b981');
-                // Auto-play si el navegador lo bloquea
-                v.play().catch(err => console.warn('autoplay:', err));
-            };
-
-            // Enviar ICE candidates al emisor
-            peerConnection.onicecandidate = (e) => {
-                if (e.candidate && ws && ws.readyState === 1) {
-                    ws.send(JSON.stringify({
-                        type: 'ice_candidate',
-                        to: senderConnId,
-                        candidate: e.candidate.toJSON(),
-                    }));
-                }
-            };
-
-            peerConnection.onconnectionstatechange = () => {
-                const state = peerConnection.connectionState;
-                console.log('[PC] ' + state);
-                document.getElementById('conn-state').textContent = state;
-                const stateEl = document.getElementById('conn-state');
-                stateEl.style.color = state === 'connected' ? '#10b981' :
-                    state === 'failed' ? '#ef4444' : '#f59e0b';
-            };
-
+            ensurePeerConnection();
         } else if (d.type === 'offer') {
             // El emisor nos envió su offer → responder con answer.
-            if (!peerConnection) {
-                peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-                peerConnection.ontrack = (e) => {
-                    remoteStream = e.streams[0];
-                    const v = document.getElementById('remote-video');
-                    v.srcObject = remoteStream;
-                    document.getElementById('view-placeholder').hidden = true;
-                    v.hidden = false;
-                    updateStatus('viendo transmisión', '#10b981');
-                    v.play().catch(err => console.warn('autoplay:', err));
-                };
-                peerConnection.onicecandidate = (e) => {
-                    if (e.candidate && ws && ws.readyState === 1) {
-                        ws.send(JSON.stringify({
-                            type: 'ice_candidate',
-                            to: senderConnId,
-                            candidate: e.candidate.toJSON(),
-                        }));
-                    }
-                };
-            }
+            if (d.from) senderConnId = d.from;
+            const pc = ensurePeerConnection();
             try {
-                await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: d.sdp }));
-                const answer = await peerConnection.createAnswer();
-                await peerConnection.setLocalDescription(answer);
+                await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: d.sdp }));
+                // Drenar ICE candidates que hayan llegado antes del offer
+                const queued = pendingIceCandidates;
+                pendingIceCandidates = [];
+                for (const c of queued) {
+                    try { await pc.addIceCandidate(new RTCIceCandidate(c)); }
+                    catch (err) { console.error('queued addIce:', err); }
+                }
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
                 ws.send(JSON.stringify({
                     type: 'answer',
-                    to: d.from,
+                    to: d.from || senderConnId,
                     sdp: answer.sdp,
                 }));
                 updateStatus('negociando…', '#f59e0b');
@@ -235,9 +235,13 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
                 showToast('Error al negociar', 'error');
             }
         } else if (d.type === 'ice_candidate') {
-            if (peerConnection) {
-                try { await peerConnection.addIceCandidate(new RTCIceCandidate(d.candidate)); }
-                catch (e) { console.error('addIce:', e); }
+            if (d.candidate) {
+                if (!peerConnection || !peerConnection.remoteDescription) {
+                    pendingIceCandidates.push(d.candidate);
+                } else {
+                    try { await peerConnection.addIceCandidate(new RTCIceCandidate(d.candidate)); }
+                    catch (e) { console.error('addIce:', e); }
+                }
             }
         } else if (d.type === 'room_closed') {
             showToast('El emisor cerró la transmisión', 'info', 5000);
@@ -413,6 +417,7 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
             try { ws.send(JSON.stringify({ type: 'control_release' })); } catch(_) {}
         }
         deactivateControl();
+        pendingIceCandidates = [];
         if (peerConnection) { peerConnection.close(); peerConnection = null; }
         if (ws) { try { ws.close(); } catch(_) {} ws = null; }
         const v = document.getElementById('remote-video');

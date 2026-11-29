@@ -97,15 +97,22 @@ import { showToast } from './Utilidades.js';
         updateStatus('transmitiendo', '#10b981');
 
         // 3. Conectar WS y crear la sala
-        connectWS();
-        S.ws.onopen = () => {
+        connectWS(() => {
             S.ws.send(JSON.stringify({
                 type: 'create_room',
                 name: name,
                 password: password,
             }));
-        };
+        });
     }
     window.startSharing = startSharing;
     document.getElementById('start-share-btn').addEventListener('click', startSharing);
 
+
+(function prefillRoomFromQuery() {
+    try {
+        const room = new URLSearchParams(location.search).get('room');
+        const el = document.getElementById('room-name');
+        if (room && el && !el.value) el.value = room;
+    } catch (_) {}
+})();
