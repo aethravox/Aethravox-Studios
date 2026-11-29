@@ -279,6 +279,71 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
 
                 ui.add_space(14.0);
 
+                card_frame(p).show(ui, |ui| {
+                    ui.heading("🔔 Notificaciones y Segundo Plano");
+                    ui.add_space(4.0);
+                    if cfg!(target_os = "android") {
+                        ui.label(
+                            egui::RichText::new(
+                                "El servicio persistente de Aethravox arranca automáticamente tras reiniciar el dispositivo para no perder mensajes ni llamadas.",
+                            )
+                            .small()
+                            .color(p.text_muted),
+                        );
+                        ui.add_space(8.0);
+                        let ignored = crate::notify::is_ignoring_battery_optimizations();
+                        ui.horizontal_wrapped(|ui| {
+                            if ignored {
+                                badge_pill(
+                                    ui,
+                                    "✓ Batería sin restricciones",
+                                    p.accent_secondary.gamma_multiply(0.18),
+                                    p.accent_secondary,
+                                );
+                            } else if primary_button(ui, p, "⚡ Permitir sin restricciones de batería").clicked() {
+                                crate::notify::request_ignore_battery_optimizations();
+                            }
+                        });
+                    } else if cfg!(target_arch = "wasm32") {
+                        ui.label(
+                            egui::RichText::new(
+                                "Activa los permisos del navegador para recibir avisos cuando la pestaña esté en segundo plano.",
+                            )
+                            .small()
+                            .color(p.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            if crate::notify::web_permission_granted() {
+                                badge_pill(
+                                    ui,
+                                    "✓ Permiso concedido",
+                                    p.accent_secondary.gamma_multiply(0.18),
+                                    p.accent_secondary,
+                                );
+                            } else if primary_button(ui, p, "🔔 Activar notificaciones web").clicked() {
+                                crate::notify::request_web_permission();
+                            }
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new(
+                                "Las notificaciones nativas de escritorio están activas en tiempo real mientras la app esté abierta.",
+                            )
+                            .small()
+                            .color(p.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        if ui.button("🔔 Probar notificación").clicked() {
+                            crate::notify::show_notification(
+                                "Aethravox Studios",
+                                "Notificaciones nativas funcionando correctamente.",
+                            );
+                        }
+                    }
+                });
+                ui.add_space(14.0);
                 if let Some(hub) = &app.hub {
                     card_frame(p).show(ui, |ui| {
                         ui.heading("Resumen de sesión");

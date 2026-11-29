@@ -32,7 +32,7 @@ use aethravox_core::{
     VideoDto, VideoReactRequest, WebAppDto, ZLibCreateTokenRequest, ZLibCreateTokenResponse, ZLibPackageDetailDto, ZLibPackageDto, ZLibPublishRequest,
 };
 use axum::{
-    extract::{Path, Query, State},
+    extract::{ws::WebSocketUpgrade, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -76,6 +76,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/hub", get(hub))
         .route("/api/v1/theme", post(select_theme))
         // Chat
+        .route("/api/v1/chat/ws", get(chat_ws))
         .route("/api/v1/chat/conversations", get(chat_conversations))
         .route(
             "/api/v1/chat/conversations/:id/messages",
@@ -7141,4 +7142,43 @@ async fn zlibs_publish(
         Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
         Err((status, msg)) => json_err(status, msg),
     }
+}
+
+#[derive(Deserialize)]
+struct ChatWsQuery {
+    token: Option<String>,
+}
+
+async fn chat_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    let tok = extract_bearer_token(&headers)
+        .or_else(|| {
+            q.token
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            cookies
+                .get(&state.cfg.cookie_name)
+                .map(|c| c.value().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let Some(tok) = tok else {
+        return json_err(StatusCode::UNAUTHORIZED, "Token de sesión requerido.");
+    };
+    let Ok(Some(user)) = state.db.get_session_user(&tok).await else {
+        return json_err(StatusCode::UNAUTHORIZED, "Sesión inválida o expirada.");
+    };
+    if let Ok(Some(_)) = state.db.is_user_banned(user.id).await {
+        return json_err(StatusCode::FORBIDDEN, "Cuenta suspendida o baneada.");
+    }
+    if let Ok(Some(_)) = state.db.is_user_suspended(user.id).await {
+        return json_err(StatusCode::FORBIDDEN, "Cuenta suspendida temporalmente.");
+    }
+    crate::handlers::chat::upgrade_user_socket(ws, state, user.id).await
 }

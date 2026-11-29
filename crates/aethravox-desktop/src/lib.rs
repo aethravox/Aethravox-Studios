@@ -3,6 +3,7 @@ pub mod api;
 pub mod app;
 pub mod theme;
 pub mod ui;
+pub mod notify;
 pub mod wasm_embed;
 
 use aethravox_core::DeviceProfile;
@@ -127,6 +128,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
     use winit::platform::android::EventLoopBuilderExtAndroid;
 
     let android_handle = android_app.clone();
+    crate::notify::set_android_app(android_handle.clone());
     let profile = detect_initial_device_profile();
     let mut options = base_native_options(profile);
     options.event_loop_builder = Some(Box::new(move |builder| {

@@ -182,6 +182,8 @@ pub struct AethravoxApp {
     pub docs_error: Option<String>,
     pub doc_preview_modal: Option<(i64, String, String, String)>,
     pub pending_deep_link: Option<crate::wasm_embed::DeepLinkTarget>,
+    pub realtime_started: bool,
+    pub incoming_call: Option<(String, i64, String, String)>,
     pub downloads: Vec<DownloadPlatformDto>,
     pub downloads_error: Option<String>,
 
@@ -465,13 +467,29 @@ impl AethravoxApp {
                 init_link_code = c.clone();
             }
         }
-        Self {
+        let saved_session = if init_auth_mode == 0 {
+            crate::notify::load_session()
+        } else {
+            None
+        };
+        let (init_server_url, init_token, init_route) = match saved_session {
+            Some((s_url, s_tok)) => {
+                let url = if s_url.trim().is_empty() {
+                    default_server_url()
+                } else {
+                    s_url
+                };
+                (url, Some(s_tok), Route::Hub)
+            }
+            None => (default_server_url(), None, Route::Login),
+        };
+        let mut app = Self {
             rt,
             tx,
             rx,
-            server_url: default_server_url(),
-            token: None,
-            route: Route::Login,
+            server_url: init_server_url,
+            token: init_token,
+            route: init_route,
             offline_mode: false,
             theme,
             color_mode,
@@ -578,6 +596,8 @@ impl AethravoxApp {
             docs_error: None,
             doc_preview_modal: None,
             pending_deep_link: deep_link,
+            realtime_started: false,
+            incoming_call: None,
             downloads: demo_downloads(),
             downloads_error: None,
             tickets: demo_tickets(),
@@ -777,7 +797,17 @@ impl AethravoxApp {
             vk_panel_rect: None,
             was_wanting_keyboard: false,
             vk_pending_events: Vec::new(),
+        };
+        if app.token.is_some() {
+            spawn_fetch_hub(
+                &app.rt,
+                app.tx.clone(),
+                cc.egui_ctx.clone(),
+                app.server_url.clone(),
+                app.token.clone(),
+            );
         }
+        app
     }
 
     pub fn resolved_device(&self, ctx: &egui::Context) -> DeviceProfile {
@@ -1083,7 +1113,11 @@ impl AethravoxApp {
         if !self.offline_mode && self.token.is_some() {
             spawn_logout(&self.rt, self.server_url.clone(), self.token.clone());
         }
+        crate::notify::clear_session();
+        crate::notify::stop_realtime_listener();
         crate::wasm_embed::close_overlay();
+        self.realtime_started = false;
+        self.incoming_call = None;
         self.doc_preview_modal = None;
         self.token = None;
         self.hub = None;
@@ -1285,6 +1319,16 @@ impl AethravoxApp {
                     self.auth_info = None;
                     self.offline_mode = false;
                     self.token = Some(auth.token.clone());
+                    crate::notify::set_self_user_id(auth.user.id);
+                    crate::notify::save_session(&self.server_url, &auth.token, auth.user.id);
+                    crate::notify::start_realtime_listener(
+                        &self.rt,
+                        self.tx.clone(),
+                        ctx.clone(),
+                        self.server_url.clone(),
+                        auth.token.clone(),
+                    );
+                    self.realtime_started = true;
                     self.reset_chat_state();
                     self.aris_chats.clear();
                     self.aris_messages.clear();
@@ -1306,6 +1350,20 @@ impl AethravoxApp {
                     self.auth_error = Some(msg);
                 }
                 ApiEvent::HubLoaded(hub) => {
+                    crate::notify::set_self_user_id(hub.user.id);
+                    if !self.offline_mode && !self.realtime_started {
+                        if let Some(tok) = self.token.clone() {
+                            crate::notify::save_session(&self.server_url, &tok, hub.user.id);
+                            crate::notify::start_realtime_listener(
+                                &self.rt,
+                                self.tx.clone(),
+                                ctx.clone(),
+                                self.server_url.clone(),
+                                tok,
+                            );
+                            self.realtime_started = true;
+                        }
+                    }
                     self.theme = hub.user.theme;
                     let resolved = self.resolved_device(ctx);
                     apply_theme_for_device(ctx, self.theme, self.color_mode, resolved);
@@ -1365,7 +1423,22 @@ impl AethravoxApp {
                     }
                 }
                 ApiEvent::HubErr(msg) => {
-                    self.status_banner = Some(msg);
+                    if !self.offline_mode
+                        && self.hub.is_none()
+                        && (msg.contains("inválida")
+                            || msg.contains("expirada")
+                            || msg.contains("requerido")
+                            || msg.contains("401"))
+                    {
+                        crate::notify::clear_session();
+                        crate::notify::stop_realtime_listener();
+                        self.realtime_started = false;
+                        self.token = None;
+                        self.route = Route::Login;
+                        self.auth_error = Some(msg);
+                    } else {
+                        self.status_banner = Some(msg);
+                    }
                 }
                 ApiEvent::ThemeSaved(_) => {}
                 ApiEvent::StatusNote(note) => {
@@ -1404,6 +1477,52 @@ impl AethravoxApp {
                         self.chat_messages.push(msg);
                     }
                     self.chat_last_poll = None;
+                }
+                ApiEvent::RealtimeChatMessage(msg) => {
+                    if msg.conversation_id == self.active_conv_id
+                        && !(msg.id > 0 && self.chat_messages.iter().any(|m| m.id == msg.id))
+                    {
+                        self.chat_messages.push(msg.clone());
+                    }
+                    if let Some(conv) = self
+                        .conversations
+                        .iter_mut()
+                        .find(|c| c.id == msg.conversation_id)
+                    {
+                        conv.last_message = msg.content.clone();
+                        conv.last_time = msg.created_at.clone();
+                        if !msg.is_mine
+                            && (self.route != Route::Chat || self.active_conv_id != msg.conversation_id)
+                        {
+                            conv.unread_count += 1;
+                        }
+                    } else if !self.offline_mode && self.token.is_some() {
+                        spawn_fetch_conversations(
+                            &self.rt,
+                            self.tx.clone(),
+                            ctx.clone(),
+                            self.server_url.clone(),
+                            self.token.clone(),
+                        );
+                    }
+                }
+                ApiEvent::RealtimeIncomingCall {
+                    call_id,
+                    conversation_id,
+                    from_name,
+                    call_type,
+                } => {
+                    self.incoming_call = Some((call_id, conversation_id, from_name, call_type));
+                }
+                ApiEvent::RealtimeCallEnded { call_id } => {
+                    if self
+                        .incoming_call
+                        .as_ref()
+                        .map(|(cid, _, _, _)| call_id.is_empty() || cid == &call_id)
+                        .unwrap_or(false)
+                    {
+                        self.incoming_call = None;
+                    }
                 }
                 ApiEvent::ChatRoomOpened(conv_id) => {
                     self.chat_last_poll = None;
@@ -2156,7 +2275,22 @@ impl eframe::App for AethravoxApp {
             let pending = std::mem::take(&mut self.vk_pending_events);
             ctx.input_mut(|i| i.events.extend(pending));
         }
+        let focused = ctx.input(|i| i.focused);
+        crate::notify::set_window_state(
+            focused,
+            if self.route == Route::Chat {
+                self.active_conv_id
+            } else {
+                0
+            },
+        );
         self.drain_events(ctx);
+        let pending_conv = crate::notify::consume_pending_conv_id();
+        if pending_conv > 0 && self.token.is_some() && !self.offline_mode {
+            self.active_conv_id = pending_conv;
+            self.navigate_to(ctx, Route::Chat);
+            self.chat_open_conversation(ctx, pending_conv);
+        }
         self.chat_poll(ctx);
 
         let resolved = self.resolved_device(ctx);
@@ -2499,6 +2633,49 @@ impl eframe::App for AethravoxApp {
                     );
                 }
                 self.public_profile_modal = None;
+            }
+        }
+
+        // Llamada entrante urgente (tiempo real)
+        if let Some((call_id, conv_id, from_name, call_type)) = self.incoming_call.clone() {
+            let mut open = true;
+            let mut open_chat = false;
+            let mut dismiss = false;
+            let kind_label = if call_type == "video" {
+                "Videollamada entrante"
+            } else {
+                "Llamada de voz entrante"
+            };
+            egui::Window::new(format!("📞 {kind_label}"))
+                .id(egui::Id::new(("incoming_call", call_id)))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 22.0])
+                .max_width(380.0)
+                .show(ctx, |ui| {
+                    ui.label(egui::RichText::new(format!("De: {from_name}")).strong().size(16.0));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_button(ui, &p, "💬 Ir al Chat").clicked() {
+                            open_chat = true;
+                        }
+                        if ui.button("Cerrar aviso").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+            if open_chat {
+                self.incoming_call = None;
+                if conv_id > 0 {
+                    self.active_conv_id = conv_id;
+                    self.navigate_to(ctx, Route::Chat);
+                    self.chat_open_conversation(ctx, conv_id);
+                } else {
+                    self.navigate_to(ctx, Route::Chat);
+                }
+            } else if !open || dismiss {
+                self.incoming_call = None;
             }
         }
 

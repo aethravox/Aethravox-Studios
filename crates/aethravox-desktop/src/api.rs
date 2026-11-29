@@ -72,6 +72,16 @@ pub enum ApiEvent {
         ok: Vec<i64>,
         denied: usize,
     },
+    RealtimeChatMessage(ChatMessageDto),
+    RealtimeIncomingCall {
+        call_id: String,
+        conversation_id: i64,
+        from_name: String,
+        call_type: String,
+    },
+    RealtimeCallEnded {
+        call_id: String,
+    },
     ChatErr(String),
     ChatSendErr(String),
 

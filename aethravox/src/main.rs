@@ -39,7 +39,7 @@ pub struct AppState {
     /// /api/role_colors (JSON para role_colors.js) y /static/role-colors.css
     /// (CSS en <head> para evitar FOUC de los badges).
     pub role_colors: Arc<role_color::RoleColorCache>,
-    pub ws_connections: Arc<tokio::sync::Mutex<HashMap<i64, mpsc::UnboundedSender<String>>>>,
+    pub ws_connections: Arc<tokio::sync::Mutex<HashMap<i64, tokio::sync::broadcast::Sender<String>>>>,
     /// Tokens de desbloqueo del panel admin (idea 1: re-auth).
     /// Clave: token aleatorio de 32 bytes hex. Valor: (user_id, expires_at epoch secs).
     /// Se usa memoria en vez de DB porque al reiniciar el binario los tokens

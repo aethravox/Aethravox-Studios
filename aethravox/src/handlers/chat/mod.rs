@@ -23,7 +23,7 @@ use crate::{
 };
 
 // ===== WebSocket connections registry =====
-pub type WsConnections = Arc<Mutex<HashMap<i64, mpsc::UnboundedSender<String>>>>;
+pub type WsConnections = Arc<Mutex<HashMap<i64, tokio::sync::broadcast::Sender<String>>>>;
 
 // ===== GET /chat — Chat page (Askama template, responsive) =====
 

@@ -1,9 +1,16 @@
 package org.aethravox.studio
 
+import android.Manifest
 import android.app.NativeActivity
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -19,6 +26,12 @@ class MainActivity : NativeActivity() {
         init {
             System.loadLibrary("aethravox_desktop")
         }
+
+        @Volatile
+        var isForeground: Boolean = false
+
+        @Volatile
+        var pendingOpenConvId: Long = 0L
     }
 
     private var imeBridge: ImeBridgeView? = null
@@ -32,6 +45,11 @@ class MainActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureLaunchIntent(intent)
+        requestNotificationPermissionIfNeeded()
+        if (AethraPushPrefs.hasSession(this)) {
+            AethraPushService.start(this)
+        }
 
         val bridge = ImeBridgeView(this).apply {
             alpha = 0f
@@ -63,12 +81,94 @@ class MainActivity : NativeActivity() {
         layoutListener = listener
     }
 
+    override fun onResume() {
+        super.onResume()
+        isForeground = true
+    }
+
+    override fun onPause() {
+        isForeground = false
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        captureLaunchIntent(intent)
+    }
+
     override fun onDestroy() {
+        isForeground = false
         layoutListener?.let { l ->
             window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(l)
         }
         layoutListener = null
         super.onDestroy()
+    }
+
+    private fun captureLaunchIntent(intent: Intent?) {
+        val convId = intent?.getLongExtra("extra_conv_id", 0L) ?: 0L
+        if (convId > 0L) {
+            pendingOpenConvId = convId
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun syncPushSession(serverUrl: String, token: String, userId: Long) {
+        AethraPushPrefs.save(applicationContext, serverUrl, token, userId)
+        AethraPushService.start(applicationContext)
+        runOnUiThread { requestNotificationPermissionIfNeeded() }
+    }
+
+    @Suppress("unused")
+    fun clearPushSession() {
+        AethraPushPrefs.clear(applicationContext)
+        AethraPushService.stop(applicationContext)
+    }
+
+    @Suppress("unused")
+    fun getSavedServerUrl(): String = AethraPushPrefs.getServerUrl(applicationContext)
+
+    @Suppress("unused")
+    fun getSavedToken(): String = AethraPushPrefs.getToken(applicationContext)
+
+    @Suppress("unused")
+    fun consumePendingConvId(): Long {
+        val id = pendingOpenConvId
+        pendingOpenConvId = 0L
+        return id
+    }
+
+    @Suppress("unused")
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    @Suppress("unused")
+    fun requestIgnoreBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runOnUiThread {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     @Suppress("unused")
@@ -116,7 +216,6 @@ class MainActivity : NativeActivity() {
 
         private inner class BridgeInputConnection(targetView: View) :
             BaseInputConnection(targetView, false) {
-
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 if (composingLen > 0) {
                     nativeOnBackspaces(composingLen)

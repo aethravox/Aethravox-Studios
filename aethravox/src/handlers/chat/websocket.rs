@@ -23,7 +23,7 @@ use crate::{
 };
 
 // ===== WebSocket connections registry =====
-pub type WsConnections = Arc<Mutex<HashMap<i64, mpsc::UnboundedSender<String>>>>;
+pub type WsConnections = Arc<Mutex<HashMap<i64, tokio::sync::broadcast::Sender<String>>>>;
 
 // ===== GET /chat — Chat page (Askama template, responsive) =====
 
@@ -33,46 +33,79 @@ pub async fn ws_handler(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user.id))
+    upgrade_user_socket(ws, state, user.id).await
+}
+
+pub async fn upgrade_user_socket(ws: WebSocketUpgrade, state: AppState, user_id: i64) -> Response {
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
 }
 
 async fn handle_socket(socket: ws::WebSocket, state: AppState, user_id: i64) {
     let (sender, mut receiver) = socket.split();
 
-    // Create channel for sending messages to this client
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx, was_offline) = {
+        let mut conns = state.ws_connections.lock().await;
+        if let Some(existing) = conns.get(&user_id) {
+            (existing.clone(), existing.subscribe(), false)
+        } else {
+            let (tx, rx) = tokio::sync::broadcast::channel::<String>(128);
+            conns.insert(user_id, tx.clone());
+            (tx, rx, true)
+        }
+    };
 
-    // Store connection
-    state.ws_connections.lock().await.insert(user_id, tx.clone());
-
-    // Notify user is online
-    broadcast_user_status(&state, user_id, true).await;
+    if was_offline {
+        broadcast_user_status(&state, user_id, true).await;
+    }
 
     let mut sender = sender;
-    // Spawn task to forward channel messages to WebSocket
+
     let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if sender.send(WsMessage::Text(msg)).await.is_err() {
-                break;
+        loop {
+            match rx.recv().await {
+                Ok(msg) => {
+                    if sender.send(WsMessage::Text(msg)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });
 
-    // Receive messages from client
     while let Some(Ok(msg)) = receiver.next().await {
         match msg {
             WsMessage::Text(text) => {
-                handle_ws_text(&state, user_id, &text).await;
+                if text.trim() == "ping" {
+                    let _ = tx.send(r#"{"type":"pong"}"#.to_string());
+                } else {
+                    handle_ws_text(&state, user_id, &text).await;
+                }
             }
             WsMessage::Close(_) => break,
             _ => {}
         }
     }
 
-    // Clean up
-    state.ws_connections.lock().await.remove(&user_id);
-    broadcast_user_status(&state, user_id, false).await;
     send_task.abort();
+    let _ = send_task.await;
+    let became_offline = {
+        let mut conns = state.ws_connections.lock().await;
+        if let Some(cur) = conns.get(&user_id) {
+            if cur.receiver_count() == 0 {
+                conns.remove(&user_id);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if became_offline {
+        broadcast_user_status(&state, user_id, false).await;
+    }
 }
 
 async fn broadcast_user_status(state: &AppState, user_id: i64, online: bool) {
@@ -92,6 +125,11 @@ async fn handle_ws_text(state: &AppState, user_id: i64, text: &str) {
     let msg_type = data["type"].as_str().unwrap_or("");
 
     match msg_type {
+        "ping" => {
+            if let Some(tx) = state.ws_connections.lock().await.get(&user_id) {
+                let _ = tx.send(r#"{"type":"pong"}"#.to_string());
+            }
+        }
         "message" => {
             let conv_id = data["conversation_id"].as_i64().unwrap_or(0);
             let body = data["body"].as_str().unwrap_or("").to_string();
