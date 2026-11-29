@@ -483,7 +483,7 @@ impl AethravoxApp {
             }
             None => (default_server_url(), None, Route::Login),
         };
-        let mut app = Self {
+        let app = Self {
             rt,
             tx,
             rx,
@@ -1490,7 +1490,6 @@ impl AethravoxApp {
                         .find(|c| c.id == msg.conversation_id)
                     {
                         conv.last_message = msg.content.clone();
-                        conv.last_time = msg.created_at.clone();
                         if !msg.is_mine
                             && (self.route != Route::Chat || self.active_conv_id != msg.conversation_id)
                         {
