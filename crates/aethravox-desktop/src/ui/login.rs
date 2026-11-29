@@ -303,18 +303,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             };
                             app.set_color_mode(ctx, next);
                         }
-                        if cfg!(target_os = "android") {
-                            if ui.button("⌨ Teclado").clicked() {
-                                app.vk_dismissed = false;
-                                #[cfg(target_os = "android")]
-                                crate::android_ime::show_system_keyboard(app.android_app.as_ref());
-                            }
-                        } else if ui.selectable_label(app.vk_manual_open, "⌨ Teclado").clicked() {
-                            app.vk_manual_open = !app.vk_manual_open;
-                            if app.vk_manual_open {
-                                app.vk_dismissed = false;
-                            }
-                        }
+
                     });
 
                     ui.add_space(6.0);

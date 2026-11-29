@@ -30,7 +30,23 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 ctx.copy_text(full_doc);
                 app.status_banner = Some("HTML completo copiado al portapapeles.".into());
             }
-            if primary_button(ui, p, "▶ Abrir en navegador").clicked() {
+            if primary_button(ui, p, "▶ Vista previa en vivo").clicked() {
+                let full_doc = format!(
+                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
+                    app.pg_css, app.pg_html, app.pg_js
+                );
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::wasm_embed::open_srcdoc("🧪 Playground", &full_doc);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let encoded = encode_data_url(&full_doc);
+                    ctx.open_url(egui::OpenUrl::new_tab(encoded));
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            if ui.button("↗ Nueva pestaña").clicked() {
                 let full_doc = format!(
                     "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
                     app.pg_css, app.pg_html, app.pg_js

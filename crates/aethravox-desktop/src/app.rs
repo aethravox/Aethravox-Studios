@@ -179,6 +179,8 @@ pub struct AethravoxApp {
     pub docs: Vec<DocumentDto>,
     pub docs_search: String,
     pub docs_error: Option<String>,
+    pub doc_preview_modal: Option<(i64, String, String, String)>,
+    pub pending_deep_link: Option<crate::wasm_embed::DeepLinkTarget>,
     pub downloads: Vec<DownloadPlatformDto>,
     pub downloads_error: Option<String>,
 
@@ -442,6 +444,26 @@ impl AethravoxApp {
 
         let (aris_chats, aris_messages) = demo_aris_chats();
 
+        let deep_link = crate::wasm_embed::detect_deep_link();
+        let mut init_auth_mode = 0u8;
+        let mut init_auth_reg = false;
+        let mut init_reset_token = String::new();
+        let mut init_link_code = String::new();
+        if let Some(crate::wasm_embed::DeepLinkTarget::AuthMode {
+            mode,
+            reset_token,
+            link_code,
+        }) = &deep_link
+        {
+            init_auth_mode = *mode;
+            init_auth_reg = *mode == 1;
+            if let Some(t) = reset_token {
+                init_reset_token = t.clone();
+            }
+            if let Some(c) = link_code {
+                init_link_code = c.clone();
+            }
+        }
         Self {
             rt,
             tx,
@@ -458,15 +480,15 @@ impl AethravoxApp {
             mobile_menu_open: false,
             mobile_detail_open: false,
             fullscreen: matches!(initial_profile, DeviceProfile::Tv | DeviceProfile::Pdi),
-            auth_tab_register: false,
-            auth_mode: 0,
+            auth_tab_register: init_auth_reg,
+            auth_mode: init_auth_mode,
             login_username: String::new(),
             login_password: String::new(),
             register_email: String::new(),
             recover_email: String::new(),
-            reset_token: String::new(),
+            reset_token: init_reset_token,
             reset_new_password: String::new(),
-            link_code_input: String::new(),
+            link_code_input: init_link_code,
             link_device_name: if cfg!(target_os = "android") {
                 "Android".into()
             } else {
@@ -553,6 +575,8 @@ impl AethravoxApp {
             docs: demo_docs(),
             docs_search: String::new(),
             docs_error: None,
+            doc_preview_modal: None,
+            pending_deep_link: deep_link,
             downloads: demo_downloads(),
             downloads_error: None,
             tickets: demo_tickets(),
@@ -842,6 +866,7 @@ impl AethravoxApp {
     }
 
     pub fn navigate_to(&mut self, ctx: &egui::Context, route: Route) {
+        crate::wasm_embed::close_overlay();
         self.route = route;
         self.mobile_menu_open = false;
         self.mobile_detail_open = false;
@@ -1023,9 +1048,31 @@ impl AethravoxApp {
             "transmitir" => Route::Transmit,
             "dashboard" | "perfil" => Route::Settings,
             "admin" => Route::Admin,
-            other => {
-                self.status_banner = Some(format!("Sección /{other} en preparación."));
-                Route::Hub
+            "correo" => {
+                let url = format!("{}/correo", self.server_url.trim_end_matches('/'));
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+                return;
+            }
+            _other => {
+                let raw = app.url.trim();
+                let full_url = if raw.starts_with("http://") || raw.starts_with("https://") {
+                    raw.to_string()
+                } else if raw.is_empty() {
+                    format!("{}/embed/{}", self.server_url.trim_end_matches('/'), app.slug)
+                } else if raw.starts_with('/') {
+                    format!("{}{}", self.server_url.trim_end_matches('/'), raw)
+                } else {
+                    format!("{}/{}", self.server_url.trim_end_matches('/'), raw)
+                };
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::wasm_embed::open_iframe(&app.name, &full_url);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ctx.open_url(egui::OpenUrl::new_tab(full_url));
+                }
+                return;
             }
         };
         self.navigate_to(ctx, target);
@@ -1035,6 +1082,8 @@ impl AethravoxApp {
         if !self.offline_mode && self.token.is_some() {
             spawn_logout(&self.rt, self.server_url.clone(), self.token.clone());
         }
+        crate::wasm_embed::close_overlay();
+        self.doc_preview_modal = None;
         self.token = None;
         self.hub = None;
         self.offline_mode = false;
@@ -1260,6 +1309,59 @@ impl AethravoxApp {
                     let resolved = self.resolved_device(ctx);
                     apply_theme_for_device(ctx, self.theme, self.color_mode, resolved);
                     self.hub = Some(hub);
+                    if let Some(dl) = self.pending_deep_link.take() {
+                        match dl {
+                            crate::wasm_embed::DeepLinkTarget::RouteName(slug) => {
+                                let target = match slug.as_str() {
+                                    "aris" => Some(Route::Aris),
+                                    "chat" => Some(Route::Chat),
+                                    "friends" => Some(Route::Friends),
+                                    "communities" => Some(Route::Communities),
+                                    "docs" => Some(Route::Docs),
+                                    "juegos/neon-canvas" | "neon-canvas" => Some(Route::NeonCanvas),
+                                    "aextube" => Some(Route::AexTube),
+                                    "playground" => Some(Route::Playground),
+                                    "aexos" => Some(Route::Aexos),
+                                    "descargas" => Some(Route::Downloads),
+                                    "zlibs" => Some(Route::ZLibs),
+                                    "support" => Some(Route::Support),
+                                    "transmitir" => Some(Route::Transmit),
+                                    "dashboard" | "perfil" => Some(Route::Settings),
+                                    "admin" => Some(Route::Admin),
+                                    _ => None,
+                                };
+                                if let Some(r) = target {
+                                    self.navigate_to(ctx, r);
+                                }
+                            }
+                            crate::wasm_embed::DeepLinkTarget::PublicProfile(username) => {
+                                if !self.offline_mode && self.token.is_some() {
+                                    spawn_fetch_public_profile(
+                                        &self.rt,
+                                        self.tx.clone(),
+                                        ctx.clone(),
+                                        self.server_url.clone(),
+                                        self.token.clone(),
+                                        username,
+                                    );
+                                }
+                            }
+                            crate::wasm_embed::DeepLinkTarget::ZLibPackage(pkg_name) => {
+                                self.navigate_to(ctx, Route::ZLibs);
+                                if !self.offline_mode {
+                                    spawn_fetch_zlib_detail(
+                                        &self.rt,
+                                        self.tx.clone(),
+                                        ctx.clone(),
+                                        self.server_url.clone(),
+                                        self.token.clone(),
+                                        pkg_name,
+                                    );
+                                }
+                            }
+                            crate::wasm_embed::DeepLinkTarget::AuthMode { .. } => {}
+                        }
+                    }
                 }
                 ApiEvent::HubErr(msg) => {
                     self.status_banner = Some(msg);
@@ -1547,6 +1649,23 @@ impl AethravoxApp {
                 ApiEvent::DocsLoaded(list) => {
                     self.docs_error = None;
                     self.docs = list;
+                }
+                ApiEvent::DocPreviewLoaded {
+                    doc_id,
+                    title,
+                    content,
+                } => {
+                    let fname = self
+                        .docs
+                        .iter()
+                        .find(|d| d.id == doc_id)
+                        .map(|d| d.file_name.clone())
+                        .unwrap_or_default();
+                    self.doc_preview_modal = Some((doc_id, title, fname, content));
+                }
+                ApiEvent::DocPreviewErr(e) => {
+                    self.doc_preview_modal = None;
+                    self.docs_error = Some(e);
                 }
                 ApiEvent::DocsActionOk(msg) => {
                     self.docs_error = None;

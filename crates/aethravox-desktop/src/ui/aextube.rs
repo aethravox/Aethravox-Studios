@@ -28,7 +28,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut react_action: Option<(i64, &'static str)> = None;
     let mut subscribe_author: Option<String> = None;
     let mut delete_id: Option<i64> = None;
-    let mut watch_video: Option<(i64, String)> = None;
+    let mut watch_video: Option<(i64, String, String, String)> = None;
     let mut upload_action: Option<UploadAction> = None;
 
     if app.aextube_upload_open {
@@ -270,7 +270,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     delete_id = Some(v.id);
                                 }
                                 if primary_button(ui, p, "▶ Reproducir").clicked() {
-                                    watch_video = Some((v.id, v.file_path.clone()));
+                                    watch_video = Some((v.id, v.title.clone(), v.author.clone(), v.file_path.clone()));
                                 }
                             });
                         });
@@ -371,7 +371,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             );
         }
     }
-    if let Some((vid, path)) = watch_video {
+    if let Some((vid, title, author, path)) = watch_video {
         let base = app.server_url.trim_end_matches('/');
         let url = if path.starts_with("http") {
             path
@@ -381,7 +381,15 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         if !app.offline_mode {
             spawn_view_video(&app.rt, app.server_url.clone(), app.token.clone(), vid);
         }
-        ctx.open_url(egui::OpenUrl::new_tab(url));
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wasm_embed::open_video(&title, &author, &url);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (&title, &author);
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
     }
 }
 

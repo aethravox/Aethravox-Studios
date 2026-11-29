@@ -3,6 +3,7 @@ pub mod api;
 pub mod app;
 pub mod theme;
 pub mod ui;
+pub mod wasm_embed;
 
 use aethravox_core::DeviceProfile;
 

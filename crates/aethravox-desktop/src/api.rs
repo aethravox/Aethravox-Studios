@@ -109,6 +109,12 @@ pub enum ApiEvent {
 
     // Documentos y Descargas
     DocsLoaded(Vec<DocumentDto>),
+    DocPreviewLoaded {
+        doc_id: i64,
+        title: String,
+        content: String,
+    },
+    DocPreviewErr(String),
     DocsActionOk(String),
     DocsErr(String),
     DownloadsLoaded(Vec<DownloadPlatformDto>),
@@ -1026,6 +1032,61 @@ pub fn spawn_fetch_docs(
             }
             Err(e) => {
                 let _ = tx.send(ApiEvent::DocsErr(e));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_fetch_doc_text(
+    rt: &AsyncRt,
+    tx: tokio::sync::mpsc::UnboundedSender<ApiEvent>,
+    ctx: egui::Context,
+    base_url: String,
+    token: Option<String>,
+    doc_id: i64,
+    title: String,
+) {
+    rt.spawn(async move {
+        let client = reqwest::Client::new();
+        let url = format!("{}/docs/{doc_id}/raw", base_url.trim_end_matches('/'));
+        let mut req = client.get(&url);
+        if let Some(tok) = &token {
+            if !tok.is_empty() {
+                req = req.bearer_auth(tok);
+            }
+        }
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(text) => {
+                    let max_chars = 200_000;
+                    let trimmed = if text.chars().count() > max_chars {
+                        let mut s: String = text.chars().take(max_chars).collect();
+                        s.push_str("
+
+… (contenido truncado para vista previa; descarga el archivo completo)");
+                        s
+                    } else {
+                        text
+                    };
+                    let _ = tx.send(ApiEvent::DocPreviewLoaded {
+                        doc_id,
+                        title,
+                        content: trimmed,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(ApiEvent::DocPreviewErr(format!("No se pudo leer el archivo: {e}")));
+                }
+            },
+            Ok(resp) => {
+                let _ = tx.send(ApiEvent::DocPreviewErr(format!(
+                    "No se pudo cargar vista previa (HTTP {})",
+                    resp.status().as_u16()
+                )));
+            }
+            Err(e) => {
+                let _ = tx.send(ApiEvent::DocPreviewErr(format!("Servidor no disponible: {e}")));
             }
         }
         ctx.request_repaint();
