@@ -2395,5 +2395,5 @@ fn default_server_url() -> String {
             }
         }
     }
-    "https://aethravox-studios.duckdns.org".to_string()
+    "https://aethravoxstudios.duckdns.org".to_string()
 }
