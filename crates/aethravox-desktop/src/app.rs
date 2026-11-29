@@ -1997,6 +1997,38 @@ impl AethravoxApp {
 
 impl eframe::App for AethravoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::android_ime::set_egui_ctx(ctx);
+        for ev in crate::android_ime::drain_events() {
+            match ev {
+                crate::android_ime::AndroidImeEvent::Text(text) => {
+                    self.vk_pending_events.push(egui::Event::Text(text));
+                }
+                crate::android_ime::AndroidImeEvent::Backspaces(count) => {
+                    for _ in 0..count {
+                        self.vk_pending_events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    }
+                }
+                crate::android_ime::AndroidImeEvent::Enter => {
+                    self.vk_pending_events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                crate::android_ime::AndroidImeEvent::KeyboardHidden => {
+                    self.vk_dismissed = true;
+                    self.vk_manual_open = false;
+                }
+            }
+        }
         if !self.vk_pending_events.is_empty() {
             if let Some(fid) = self.vk_last_focus {
                 ctx.memory_mut(|m| m.request_focus(fid));
@@ -2048,26 +2080,24 @@ impl eframe::App for AethravoxApp {
             if let Some(fid) = ctx.memory(|m| m.focused()) {
                 self.vk_last_focus = Some(fid);
             }
-            if !self.was_wanting_keyboard {
+            let tapped_again = ctx.input(|i| i.pointer.any_released()) && self.vk_dismissed;
+            if !self.was_wanting_keyboard || tapped_again {
                 self.vk_dismissed = false;
                 #[cfg(target_os = "android")]
-                if let Some(aa) = &self.android_app {
-                    aa.show_soft_input(true);
-                }
+                crate::android_ime::show_system_keyboard(self.android_app.as_ref());
             }
         } else if !pointer_in_vk && self.was_wanting_keyboard {
             self.vk_dismissed = false;
             #[cfg(target_os = "android")]
-            if let Some(aa) = &self.android_app {
-                aa.hide_soft_input(true);
-            }
+            crate::android_ime::hide_system_keyboard(self.android_app.as_ref());
         }
         self.was_wanting_keyboard = wants_kb;
 
-        let show_vk = self.vk_manual_open
-            || ((cfg!(target_os = "android") || resolved == DeviceProfile::Pdi)
-                && !self.vk_dismissed
-                && (wants_kb || (pointer_in_vk && self.vk_last_focus.is_some())));
+        let show_vk = !cfg!(target_os = "android")
+            && (self.vk_manual_open
+                || (resolved == DeviceProfile::Pdi
+                    && !self.vk_dismissed
+                    && (wants_kb || (pointer_in_vk && self.vk_last_focus.is_some()))));
 
         if show_vk {
             ui::virtual_keyboard::show(self, ctx, &p);
@@ -2393,6 +2423,13 @@ fn default_server_url() -> String {
             if !origin.is_empty() && origin != "null" {
                 return origin;
             }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(env_url) = std::env::var("AETHRAVOX_SERVER_URL") {
+        let trimmed = env_url.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
         }
     }
     "https://aethravoxstudios.duckdns.org".to_string()

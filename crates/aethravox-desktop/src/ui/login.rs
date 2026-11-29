@@ -79,13 +79,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                         ui.add_space(8.0);
                     }
 
-                    ui.label(egui::RichText::new("Servidor API").small().color(p.text_muted));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.server_url)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("https://aethravoxstudios.duckdns.org"),
-                    );
-                    ui.add_space(6.0);
+
 
                     match app.auth_mode {
                         0 | 1 => {
@@ -309,7 +303,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             };
                             app.set_color_mode(ctx, next);
                         }
-                        if ui.selectable_label(app.vk_manual_open, "⌨ Teclado").clicked() {
+                        if cfg!(target_os = "android") {
+                            if ui.button("⌨ Teclado").clicked() {
+                                app.vk_dismissed = false;
+                                #[cfg(target_os = "android")]
+                                crate::android_ime::show_system_keyboard(app.android_app.as_ref());
+                            }
+                        } else if ui.selectable_label(app.vk_manual_open, "⌨ Teclado").clicked() {
                             app.vk_manual_open = !app.vk_manual_open;
                             if app.vk_manual_open {
                                 app.vk_dismissed = false;

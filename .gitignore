@@ -2,3 +2,8 @@ target/
 dist/
 *.jks
 *.keystore
+
+crates/aethravox-desktop/android/app/src/main/jniLibs/
+crates/aethravox-desktop/android/.gradle/
+crates/aethravox-desktop/android/build/
+crates/aethravox-desktop/android/app/build/

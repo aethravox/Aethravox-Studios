@@ -285,7 +285,6 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                         ui.add_space(6.0);
                         ui.label(format!("Usuario: {}", hub.user.username));
                         ui.label(format!("Rol: {}", hub.user.role_display));
-                        ui.label(format!("Servidor: {}", app.server_url));
                     });
                 }
                 return;

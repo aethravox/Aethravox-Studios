@@ -105,15 +105,27 @@ pub fn show_topbar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Contex
                 }
             }
 
-            let vk_active = app.vk_manual_open;
-            if ui
-                .selectable_label(vk_active, "⌨")
-                .on_hover_text("Mostrar / ocultar teclado en pantalla")
-                .clicked()
-            {
-                app.vk_manual_open = !app.vk_manual_open;
-                if app.vk_manual_open {
+            if cfg!(target_os = "android") {
+                if ui
+                    .button("⌨")
+                    .on_hover_text("Abrir teclado del sistema")
+                    .clicked()
+                {
                     app.vk_dismissed = false;
+                    #[cfg(target_os = "android")]
+                    crate::android_ime::show_system_keyboard(app.android_app.as_ref());
+                }
+            } else {
+                let vk_active = app.vk_manual_open;
+                if ui
+                    .selectable_label(vk_active, "⌨")
+                    .on_hover_text("Mostrar / ocultar teclado en pantalla")
+                    .clicked()
+                {
+                    app.vk_manual_open = !app.vk_manual_open;
+                    if app.vk_manual_open {
+                        app.vk_dismissed = false;
+                    }
                 }
             }
 
