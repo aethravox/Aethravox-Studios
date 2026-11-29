@@ -89,7 +89,7 @@ mod imp {
         let _ = actions.set_attribute("style", "display:flex;align-items:center;gap:8px;flex-shrink:0;");
 
         if let Some(ext) = external_url {
-            if let Ok(a) = doc.create_element("a").and_then(|e| e.dyn_into::<HtmlAnchorElement>()) {
+            if let Some(a) = doc.create_element("a").ok().and_then(|e| e.dyn_into::<HtmlAnchorElement>().ok()) {
                 a.set_href(ext);
                 a.set_target("_blank");
                 a.set_rel("noopener noreferrer");
