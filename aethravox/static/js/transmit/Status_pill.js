@@ -12,10 +12,12 @@ export function updateStatus(text, color) {
 // ====== Salir limpio al cerrar pestaña ======
 window.addEventListener('beforeunload', () => {
     if (S.localStream) {
-        // Enviar stop_room antes de cerrar
         if (S.ws && S.ws.readyState === 1) {
             S.ws.send(JSON.stringify({ type: 'stop_room' }));
         }
         S.localStream.getTracks().forEach(t => t.stop());
+    }
+    if (S.micStream) {
+        S.micStream.getTracks().forEach(t => t.stop());
     }
 });

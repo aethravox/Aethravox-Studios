@@ -2,6 +2,7 @@ import { S } from './state.js';
 import { updateStatus } from './Status_pill.js';
 import { hidePointerOverlay } from './Overlay_del_pointer.js';
 import { renderControlPanel } from './Gesti_n_del_panel_de_control.js';
+import { cleanupMic } from './Microfono.js';
 
 // ====== Detener transmisión ======
 export function stopSharing() {
@@ -14,6 +15,7 @@ export function stopSharing() {
     S.currentControllerId = null;
     hidePointerOverlay();
     renderControlPanel();
+    cleanupMic();
 
     // Detener tracks locales
     if (S.localStream) {

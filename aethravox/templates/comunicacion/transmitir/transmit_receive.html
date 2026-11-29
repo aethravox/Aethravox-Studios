@@ -41,7 +41,7 @@
     {# ===== Fase 2: Viendo ===== #}
     <section class="transmit-view-card" id="receiver-view-card" hidden>
         <div class="transmit-view-video-wrap">
-            <video id="remote-video" autoplay playsinline muted></video>
+            <video id="remote-video" autoplay playsinline></video>
             <div class="transmit-view-placeholder" id="view-placeholder">
                 <div style="font-size:3rem">⏳</div>
                 <p>Esperando que el emisor comience la transmisión…</p>
@@ -63,6 +63,7 @@
             </div>
             <div class="transmit-view-buttons">
                 <button type="button" class="btn btn-primary" id="fullscreen-btn">⛶ Pantalla completa</button>
+                <button type="button" class="btn btn-secondary" id="mute-btn">🔊 Sonido: Activo</button>
                 <button type="button" class="btn btn-secondary" id="request-control-btn" disabled>✋ Pedir control</button>
                 <button type="button" class="btn btn-danger" id="leave-btn">⏏ Salir</button>
             </div>
@@ -124,15 +125,21 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
         peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
 
         peerConnection.ontrack = (e) => {
-            console.log('Track remoto recibido', e.streams);
-            remoteStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+            console.log('Track remoto recibido:', e.track.kind, e.streams);
+            if (!remoteStream) {
+                remoteStream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+            } else {
+                const already = remoteStream.getTracks().some(t => t.id === e.track.id);
+                if (!already) remoteStream.addTrack(e.track);
+            }
             const v = document.getElementById('remote-video');
-            v.muted = true;
-            v.srcObject = remoteStream;
+            if (v.srcObject !== remoteStream) {
+                v.srcObject = remoteStream;
+            }
             document.getElementById('view-placeholder').hidden = true;
             v.hidden = false;
             updateStatus('viendo transmisión', '#10b981');
-            v.play().catch(err => console.warn('autoplay:', err));
+            tryPlayRemoteVideo();
         };
 
         peerConnection.onicecandidate = (e) => {
@@ -418,6 +425,9 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
         }
         deactivateControl();
         pendingIceCandidates = [];
+        remoteStream = null;
+        userMuted = false;
+        syncMuteButton();
         if (peerConnection) { peerConnection.close(); peerConnection = null; }
         if (ws) { try { ws.close(); } catch(_) {} ws = null; }
         const v = document.getElementById('remote-video');
@@ -450,6 +460,56 @@ const ICE_SERVERS = JSON.parse('{{ ice_servers_json|safe }}');
         deactivateControl();
         showToast('Soltaste el control', 'info', 2000);
     });
+
+    let userMuted = false;
+
+    function syncMuteButton() {
+        const v = document.getElementById('remote-video');
+        const btn = document.getElementById('mute-btn');
+        if (!btn) return;
+        const muted = v ? v.muted : userMuted;
+        if (muted) {
+            btn.classList.add('audio-muted');
+            btn.textContent = '🔇 Activar sonido';
+        } else {
+            btn.classList.remove('audio-muted');
+            btn.textContent = '🔊 Sonido: Activo';
+        }
+    }
+
+    function tryPlayRemoteVideo() {
+        const v = document.getElementById('remote-video');
+        if (!v) return;
+        v.muted = userMuted;
+        syncMuteButton();
+        const p = v.play();
+        if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+                // Si el navegador bloqueó autoplay con sonido, reproducir silenciado y avisar
+                v.muted = true;
+                userMuted = true;
+                syncMuteButton();
+                v.play().catch(err => console.warn('autoplay muted:', err));
+                showToast('🔇 Audio silenciado por el navegador. Pulsa "Activar sonido" si el emisor habla.', 'info', 4000);
+            });
+        }
+    }
+
+    const muteBtn = document.getElementById('mute-btn');
+    if (muteBtn) {
+        muteBtn.addEventListener('click', () => {
+            const v = document.getElementById('remote-video');
+            userMuted = !userMuted;
+            if (v) {
+                v.muted = userMuted;
+                if (!userMuted && v.paused && v.srcObject) {
+                    v.play().catch(() => {});
+                }
+            }
+            syncMuteButton();
+        });
+    }
+    syncMuteButton();
 
     document.getElementById('fullscreen-btn').addEventListener('click', () => {
         const v = document.getElementById('remote-video');

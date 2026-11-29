@@ -35,6 +35,7 @@ export async function handleWs(d) {
             pc.close();
             S.peerConnections.delete(d.peer_id);
         }
+        S.audioSenders.delete(d.peer_id);
         S.pendingIce.delete(d.peer_id);
         S.peerDisplayMap.delete(d.peer_id);
         S.pendingRequests.delete(d.peer_id);

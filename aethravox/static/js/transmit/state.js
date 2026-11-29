@@ -2,7 +2,12 @@
 export const S = {
     ws: null,
     localStream: null,
+    micStream: null,
+    micTrack: null,
+    micEnabled: false,
+    micBusy: false,
     peerConnections: new Map(),
+    audioSenders: new Map(),
     pendingIce: new Map(),
     currentRoomName: null,
     currentConnId: null,

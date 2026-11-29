@@ -71,6 +71,14 @@
                 </p>
             </div>
 
+            <div class="input-group transmit-mic-option">
+                <label class="transmit-checkbox-label" for="mic-initial-checkbox">
+                    <input type="checkbox" id="mic-initial-checkbox">
+                    <span>🎙️ Activar micrófono al iniciar</span>
+                </label>
+                <p class="muted small">Puedes encenderlo o silenciarlo en vivo mientras compartes.</p>
+            </div>
+
             <button type="submit" class="btn btn-primary btn-block btn-lg" id="start-share-btn">
                 📺 Compartir pantalla
             </button>
@@ -122,6 +130,10 @@
             <div class="transmit-receivers-list" id="receivers-list">
                 <p class="muted small">Cuando alguien se conecte, verás su nombre aquí.</p>
             </div>
+
+            <button type="button" class="btn btn-secondary btn-block" id="toggle-mic-btn">
+                🔇 Micrófono: Apagado (activar)
+            </button>
 
             <button type="button" class="btn btn-danger btn-block" id="stop-share-btn">
                 ⛔ Detener transmisión

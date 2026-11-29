@@ -195,3 +195,28 @@
     margin-top: 8px;
 }
 
+
+
+/* ===== Micrófono en Transmitir ===== */
+.transmit-form-card input[type="checkbox"] {
+    width: auto;
+    flex-shrink: 0;
+    accent-color: var(--dorado);
+    cursor: pointer;
+}
+.transmit-checkbox-label {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    margin-bottom: 4px !important;
+}
+#toggle-mic-btn.mic-active {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid #10b981;
+    color: #34d399;
+}
+#mute-btn.audio-muted {
+    border-color: #f59e0b;
+    color: #fbbf24;
+}
