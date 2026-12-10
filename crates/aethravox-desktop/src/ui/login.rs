@@ -2,121 +2,175 @@ use aethravox_core::{
     ColorMode, LinkConsumeRequest, LoginRequest, RecoverRequest, RegisterRequest,
     ResetPasswordRequest,
 };
-use egui::Rounding;
+use egui::{Color32, Rounding, Stroke};
 
 use crate::api::{spawn_link_consume, spawn_login, spawn_recover, spawn_register, spawn_reset};
 use crate::app::AethravoxApp;
-use crate::theme::{card_frame, primary_button, Palette};
+use crate::theme::{
+    draw_brand_emblem, paint_ambient_glow, primary_button, secondary_button, segmented_tab,
+    surface_shadow, Palette,
+};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
     let mobile = app.is_mobile_layout(ctx);
+
     egui::ScrollArea::vertical().id_salt("login_scroll").show(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space(if mobile { 16.0 } else { 42.0 });
+            ui.add_space(if mobile { 18.0 } else { 38.0 });
 
-            ui.label(
-                egui::RichText::new("AETHRAVOX STUDIOS")
-                    .size(if mobile { 23.0 } else { 28.0 })
-                    .strong()
-                    .color(p.accent_primary),
+            // Emblema con halo ambiental
+            let emblem_sz = if mobile { 62.0 } else { 76.0 };
+            let (emblem_rect, _) =
+                ui.allocate_exact_size(egui::vec2(emblem_sz, emblem_sz), egui::Sense::hover());
+            paint_ambient_glow(
+                ui.painter(),
+                emblem_rect.center(),
+                emblem_sz * 0.75,
+                p.accent_primary,
             );
+            draw_brand_emblem(
+                ui.painter(),
+                emblem_rect.center(),
+                emblem_sz * 0.38,
+                p,
+            );
+
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Aethravox Studios")
+                    .size(if mobile { 23.0 } else { 27.0 })
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.add_space(2.0);
             ui.label(
                 egui::RichText::new("AI Engineers · App Dev · Games")
                     .small()
                     .color(p.text_muted),
             );
-            ui.add_space(if mobile { 12.0 } else { 22.0 });
+            ui.add_space(if mobile { 14.0 } else { 22.0 });
 
-            let card_w = (ui.available_width() - 24.0).clamp(260.0, 420.0);
+            let card_w = (ui.available_width() - 24.0).clamp(260.0, 436.0);
             egui::Frame::none()
                 .fill(p.bg_surface)
-                .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
-                .rounding(Rounding::same(14.0))
-                .inner_margin(egui::Margin::same(if mobile { 14.0 } else { 22.0 }))
+                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                .rounding(Rounding::same(16.0))
+                .shadow(surface_shadow(p))
+                .inner_margin(egui::Margin::same(if mobile { 16.0 } else { 26.0 }))
                 .show(ui, |ui| {
                     ui.set_width(card_w);
 
-                    ui.horizontal_wrapped(|ui| {
-                        for (mode, lbl) in [
-                            (0u8, "Entrar"),
-                            (1u8, "Registro"),
-                            (2u8, "Recuperar"),
-                            (3u8, "Vincular"),
-                        ] {
-                            if ui.selectable_label(app.auth_mode == mode, lbl).clicked() {
-                                app.auth_mode = mode;
-                                app.auth_tab_register = mode == 1;
-                                app.auth_error = None;
-                                app.auth_info = None;
-                            }
-                        }
-                    });
+                    // Pestañas segmentadas estilo auth-tabs
+                    egui::Frame::none()
+                        .fill(p.bg_base)
+                        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                        .rounding(Rounding::same(11.0))
+                        .inner_margin(egui::Margin::same(4.0))
+                        .show(ui, |ui| {
+                            ui.columns(4, |cols| {
+                                let tabs = [
+                                    (0u8, "Entrar"),
+                                    (1u8, "Registro"),
+                                    (2u8, "Recuperar"),
+                                    (3u8, "Vincular"),
+                                ];
+                                for (idx, (mode, lbl)) in tabs.into_iter().enumerate() {
+                                    cols[idx].vertical_centered_justified(|ui| {
+                                        if segmented_tab(ui, p, app.auth_mode == mode, lbl)
+                                            .clicked()
+                                        {
+                                            app.auth_mode = mode;
+                                            app.auth_tab_register = mode == 1;
+                                            app.auth_error = None;
+                                            app.auth_info = None;
+                                        }
+                                    });
+                                }
+                            });
+                        });
 
-                    ui.separator();
-                    ui.add_space(6.0);
+                    ui.add_space(16.0);
 
                     if let Some(err) = &app.auth_error {
                         egui::Frame::none()
-                            .fill(p.danger.gamma_multiply(0.16))
-                            .stroke(egui::Stroke::new(1.0_f32, p.danger))
+                            .fill(p.danger.gamma_multiply(0.12))
+                            .stroke(Stroke::new(1.0_f32, p.danger.gamma_multiply(0.45)))
                             .rounding(Rounding::same(8.0))
-                            .inner_margin(egui::Margin::same(10.0))
+                            .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                             .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 ui.label(egui::RichText::new(err).color(p.danger).small());
                             });
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                     }
-
                     if let Some(info) = &app.auth_info {
                         egui::Frame::none()
-                            .fill(p.success.gamma_multiply(0.14))
-                            .stroke(egui::Stroke::new(1.0_f32, p.success))
+                            .fill(p.accent_secondary.gamma_multiply(0.10))
+                            .stroke(Stroke::new(1.0_f32, p.accent_secondary.gamma_multiply(0.45)))
                             .rounding(Rounding::same(8.0))
-                            .inner_margin(egui::Margin::same(10.0))
+                            .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(info).color(p.success).small());
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    egui::RichText::new(info)
+                                        .color(p.accent_secondary)
+                                        .small(),
+                                );
                             });
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                     }
-
-
 
                     match app.auth_mode {
                         0 | 1 => {
                             let is_reg = app.auth_mode == 1;
-                            ui.label(egui::RichText::new("Usuario").small().color(p.text_muted));
+                            ui.label(
+                                egui::RichText::new("Usuario")
+                                    .small()
+                                    .strong()
+                                    .color(p.text_secondary),
+                            );
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.login_username)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Tu usuario"),
                             );
 
                             if is_reg {
-                                ui.add_space(6.0);
+                                ui.add_space(10.0);
                                 ui.label(
                                     egui::RichText::new("Correo AethraMail")
                                         .small()
-                                        .color(p.text_muted),
+                                        .strong()
+                                        .color(p.text_secondary),
                                 );
+                                ui.add_space(4.0);
                                 ui.add(
                                     egui::TextEdit::singleline(&mut app.register_email)
                                         .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(10.0, 9.0))
                                         .hint_text("usuario@aethra.sac"),
                                 );
                             }
 
-                            ui.add_space(6.0);
+                            ui.add_space(10.0);
                             ui.label(
-                                egui::RichText::new("Contraseña").small().color(p.text_muted),
+                                egui::RichText::new("Contraseña")
+                                    .small()
+                                    .strong()
+                                    .color(p.text_secondary),
                             );
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.login_password)
                                     .password(true)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("••••••••"),
                             );
 
-                            ui.add_space(12.0);
+                            ui.add_space(16.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
                                 let btn_label = if app.auth_busy {
                                     "Conectando…"
@@ -125,54 +179,57 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                                 } else {
                                     "Entrar al Estudio"
                                 };
-
-                                if primary_button(ui, p, btn_label).clicked() {
-                                    app.auth_busy = true;
-                                    app.auth_error = None;
-                                    app.auth_info = None;
-                                    if is_reg {
-                                        spawn_register(
-                                            &app.rt,
-                                            app.tx.clone(),
-                                            ctx.clone(),
-                                            app.server_url.clone(),
-                                            RegisterRequest {
-                                                username: app.login_username.trim().to_string(),
-                                                email: app.register_email.trim().to_string(),
-                                                password: app.login_password.clone(),
-                                            },
-                                        );
-                                    } else {
-                                        spawn_login(
-                                            &app.rt,
-                                            app.tx.clone(),
-                                            ctx.clone(),
-                                            app.server_url.clone(),
-                                            LoginRequest {
-                                                username: app.login_username.trim().to_string(),
-                                                password: app.login_password.clone(),
-                                                remember: true,
-                                            },
-                                        );
+                                ui.vertical_centered_justified(|ui| {
+                                    if primary_button(ui, p, btn_label).clicked() {
+                                        app.auth_busy = true;
+                                        app.auth_error = None;
+                                        app.auth_info = None;
+                                        if is_reg {
+                                            spawn_register(
+                                                &app.rt,
+                                                app.tx.clone(),
+                                                ctx.clone(),
+                                                app.server_url.clone(),
+                                                RegisterRequest {
+                                                    username: app.login_username.trim().to_string(),
+                                                    email: app.register_email.trim().to_string(),
+                                                    password: app.login_password.clone(),
+                                                },
+                                            );
+                                        } else {
+                                            spawn_login(
+                                                &app.rt,
+                                                app.tx.clone(),
+                                                ctx.clone(),
+                                                app.server_url.clone(),
+                                                LoginRequest {
+                                                    username: app.login_username.trim().to_string(),
+                                                    password: app.login_password.clone(),
+                                                    remember: true,
+                                                },
+                                            );
+                                        }
                                     }
-                                }
+                                });
                             });
                         }
                         2 => {
-                            // Recuperación y restablecimiento de contraseña
                             ui.label(
                                 egui::RichText::new("1. Solicitar token de recuperación")
                                     .strong()
-                                    .small(),
+                                    .small()
+                                    .color(p.text_secondary),
                             );
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.recover_email)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Tu email registrado"),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
-                                if ui.button("Enviar instrucciones").clicked()
+                                if secondary_button(ui, p, "Enviar instrucciones").clicked()
                                     && !app.recover_email.trim().is_empty()
                                 {
                                     app.auth_busy = true;
@@ -189,99 +246,115 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                                 }
                             });
 
+                            ui.add_space(10.0);
                             ui.separator();
+                            ui.add_space(10.0);
+
                             ui.label(
                                 egui::RichText::new("2. Restablecer con token")
                                     .strong()
-                                    .small(),
+                                    .small()
+                                    .color(p.text_secondary),
                             );
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.reset_token)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Token de recuperación"),
                             );
-                            ui.add_space(4.0);
+                            ui.add_space(8.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.reset_new_password)
                                     .password(true)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Nueva contraseña"),
                             );
-                            ui.add_space(8.0);
+                            ui.add_space(12.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
-                                if primary_button(ui, p, "Cambiar contraseña").clicked()
-                                    && !app.reset_token.trim().is_empty()
-                                    && !app.reset_new_password.is_empty()
-                                {
-                                    app.auth_busy = true;
-                                    app.auth_error = None;
-                                    spawn_reset(
-                                        &app.rt,
-                                        app.tx.clone(),
-                                        ctx.clone(),
-                                        app.server_url.clone(),
-                                        ResetPasswordRequest {
-                                            token: app.reset_token.trim().to_string(),
-                                            new_password: app.reset_new_password.clone(),
-                                        },
-                                    );
-                                }
+                                ui.vertical_centered_justified(|ui| {
+                                    if primary_button(ui, p, "Cambiar contraseña").clicked()
+                                        && !app.reset_token.trim().is_empty()
+                                        && !app.reset_new_password.is_empty()
+                                    {
+                                        app.auth_busy = true;
+                                        app.auth_error = None;
+                                        spawn_reset(
+                                            &app.rt,
+                                            app.tx.clone(),
+                                            ctx.clone(),
+                                            app.server_url.clone(),
+                                            ResetPasswordRequest {
+                                                token: app.reset_token.trim().to_string(),
+                                                new_password: app.reset_new_password.clone(),
+                                            },
+                                        );
+                                    }
+                                });
                             });
                         }
                         _ => {
-                            // Vincular dispositivo con código de 6 dígitos
                             ui.label(
                                 egui::RichText::new(
                                     "Introduce el código de 6 dígitos generado desde otro dispositivo ya conectado:",
                                 )
                                 .small()
-                                .color(p.text_muted),
+                                .color(p.text_secondary),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.link_code_input)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Código de 6 dígitos o token QR"),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(10.0);
                             ui.label(
                                 egui::RichText::new("Nombre de este dispositivo")
                                     .small()
-                                    .color(p.text_muted),
+                                    .strong()
+                                    .color(p.text_secondary),
                             );
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.link_device_name)
                                     .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(10.0, 9.0))
                                     .hint_text("Ej. Mi Android / Tablet"),
                             );
-                            ui.add_space(10.0);
+                            ui.add_space(14.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
-                                if primary_button(ui, p, "🔗 Vincular ahora").clicked()
-                                    && !app.link_code_input.trim().is_empty()
-                                {
-                                    app.auth_busy = true;
-                                    app.auth_error = None;
-                                    spawn_link_consume(
-                                        &app.rt,
-                                        app.tx.clone(),
-                                        ctx.clone(),
-                                        app.server_url.clone(),
-                                        LinkConsumeRequest {
-                                            code: app.link_code_input.trim().to_string(),
-                                            device_name: Some(app.link_device_name.trim().to_string()),
-                                        },
-                                    );
-                                }
+                                ui.vertical_centered_justified(|ui| {
+                                    if primary_button(ui, p, "Vincular dispositivo").clicked()
+                                        && !app.link_code_input.trim().is_empty()
+                                    {
+                                        app.auth_busy = true;
+                                        app.auth_error = None;
+                                        spawn_link_consume(
+                                            &app.rt,
+                                            app.tx.clone(),
+                                            ctx.clone(),
+                                            app.server_url.clone(),
+                                            LinkConsumeRequest {
+                                                code: app.link_code_input.trim().to_string(),
+                                                device_name: Some(
+                                                    app.link_device_name.trim().to_string(),
+                                                ),
+                                            },
+                                        );
+                                    }
+                                });
                             });
                         }
                     }
 
-                    ui.add_space(10.0);
+                    ui.add_space(14.0);
                     ui.separator();
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
 
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Modo local").clicked() {
+                        if secondary_button(ui, p, "Modo local").clicked() {
                             let name: String = if app.login_username.trim().is_empty() {
                                 "Aethravox".to_string()
                             } else {
@@ -289,35 +362,54 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             };
                             app.enter_offline_demo(&name, false);
                         }
-                        if ui.button("Invitado").clicked() {
+                        if secondary_button(ui, p, "Invitado").clicked() {
                             app.enter_offline_demo("Invitado", true);
                         }
-                        let icon = match app.color_mode {
-                            ColorMode::Dark => "☀ Claro",
-                            ColorMode::Light => "🌙 Oscuro",
+                        let mode_lbl = match app.color_mode {
+                            ColorMode::Dark => "Modo claro",
+                            ColorMode::Light => "Modo oscuro",
                         };
-                        if ui.button(icon).clicked() {
+                        if secondary_button(ui, p, mode_lbl).clicked() {
                             let next = match app.color_mode {
                                 ColorMode::Dark => ColorMode::Light,
                                 ColorMode::Light => ColorMode::Dark,
                             };
                             app.set_color_mode(ctx, next);
                         }
-
                     });
 
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("Privacidad").clicked() {
+                        let link_style = |txt: &str| {
+                            egui::RichText::new(txt)
+                                .small()
+                                .color(p.text_muted)
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(link_style("Privacidad"))
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                            )
+                            .clicked()
+                        {
                             app.legal_modal = Some("privacidad");
                         }
-                        if ui.small_button("Términos de uso").clicked() {
+                        ui.label(egui::RichText::new("·").small().color(p.text_muted));
+                        if ui
+                            .add(
+                                egui::Button::new(link_style("Términos de uso"))
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                            )
+                            .clicked()
+                        {
                             app.legal_modal = Some("terminos");
                         }
                     });
                 });
 
-            let _ = card_frame;
+            ui.add_space(24.0);
         });
     });
 
@@ -332,7 +424,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_width(340.0)
+            .default_width(360.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -342,7 +434,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                         ui.label("El uso de Aethravox Studios, Aris IA, Comunidades, aexTube y AethraMail implica respetar las normas de convivencia de la plataforma y no abusar de los recursos ni intentar vulnerar cuentas ajenas.");
                     }
                 });
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 if primary_button(ui, p, "Cerrar").clicked() {
                     app.legal_modal = None;
                 }

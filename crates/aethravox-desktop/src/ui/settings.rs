@@ -12,7 +12,7 @@ use crate::api::{
     spawn_update_titles, spawn_upload_avatar_bytes, spawn_upload_avatar_path, spawn_verify_email,
 };
 use crate::app::{AethravoxApp, Route};
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, segmented_tab, Palette};
 
 #[allow(dead_code)]
 enum AvatarAction {
@@ -60,32 +60,42 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
         }
     }
 
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(!app.settings_tab_profile, "🎨 Apariencia y Pantalla")
-            .clicked()
-        {
-            app.settings_tab_profile = false;
-        }
-        if ui
-            .selectable_label(app.settings_tab_profile, "👤 Perfil, Títulos y Sesiones")
-            .clicked()
-        {
-            app.settings_tab_profile = true;
-            if !app.offline_mode && app.token.is_some() {
-                if app.profile.is_none() {
-                    refresh_profile = true;
+    egui::Frame::none()
+        .fill(p.bg_surface)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(egui::Margin::same(4.0))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if segmented_tab(ui, p, !app.settings_tab_profile, "Apariencia y Pantalla")
+                    .clicked()
+                {
+                    app.settings_tab_profile = false;
                 }
-                if app.emails_payload.is_none() {
-                    refresh_emails = true;
+                if segmented_tab(
+                    ui,
+                    p,
+                    app.settings_tab_profile,
+                    "Perfil, Títulos y Sesiones",
+                )
+                .clicked()
+                {
+                    app.settings_tab_profile = true;
+                    if !app.offline_mode && app.token.is_some() {
+                        if app.profile.is_none() {
+                            refresh_profile = true;
+                        }
+                        if app.emails_payload.is_none() {
+                            refresh_emails = true;
+                        }
+                        if app.zlibs_account.is_none() {
+                            refresh_zlibs = true;
+                        }
+                    }
                 }
-                if app.zlibs_account.is_none() {
-                    refresh_zlibs = true;
-                }
-            }
-        }
-    });
-    ui.separator();
+            });
+        });
+    ui.add_space(10.0);
 
     egui::ScrollArea::vertical()
         .id_salt("settings_scroll")
@@ -150,20 +160,35 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                     );
                     ui.add_space(12.0);
 
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .selectable_label(app.color_mode == ColorMode::Dark, "🌙 Modo Oscuro")
-                            .clicked()
-                        {
-                            app.set_color_mode(ctx, ColorMode::Dark);
-                        }
-                        if ui
-                            .selectable_label(app.color_mode == ColorMode::Light, "☀ Modo Claro")
-                            .clicked()
-                        {
-                            app.set_color_mode(ctx, ColorMode::Light);
-                        }
-                    });
+                    egui::Frame::none()
+                        .fill(p.bg_base)
+                        .stroke(Stroke::new(1.0_f32, p.border_strong))
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(egui::Margin::same(4.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if segmented_tab(
+                                    ui,
+                                    p,
+                                    app.color_mode == ColorMode::Dark,
+                                    "Modo Oscuro",
+                                )
+                                .clicked()
+                                {
+                                    app.set_color_mode(ctx, ColorMode::Dark);
+                                }
+                                if segmented_tab(
+                                    ui,
+                                    p,
+                                    app.color_mode == ColorMode::Light,
+                                    "Modo Claro",
+                                )
+                                .clicked()
+                                {
+                                    app.set_color_mode(ctx, ColorMode::Light);
+                                }
+                            });
+                        });
 
                     ui.add_space(14.0);
 
@@ -196,60 +221,73 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                          c2: Color32|
                          -> bool {
                             let active = app.theme == kind;
-                            let resp = elevated_frame(p)
+                            let frame_resp = egui::Frame::none()
+                                .fill(if active { p.bg_elevated } else { p.bg_base })
                                 .stroke(Stroke::new(
-                                    if active { 2.0_f32 } else { 1.0_f32 },
+                                    if active { 1.8_f32 } else { 1.0_f32 },
                                     if active {
                                         p.accent_primary
                                     } else {
                                         p.border_subtle
                                     },
                                 ))
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::same(14.0))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.set_min_height(if mobile { 84.0 } else { 110.0 });
+                                    ui.set_min_height(if mobile { 84.0 } else { 106.0 });
                                     ui.horizontal(|ui| {
                                         let (r1, painter) = ui.allocate_painter(
-                                            egui::vec2(32.0, 14.0),
+                                            egui::vec2(46.0, 16.0),
                                             egui::Sense::hover(),
                                         );
-                                        painter.rect_filled(
-                                            egui::Rect::from_min_size(
-                                                r1.rect.min,
-                                                egui::vec2(14.0, 14.0),
-                                            ),
-                                            Rounding::same(4.0),
+                                        painter.circle_filled(
+                                            r1.rect.min + egui::vec2(8.0, 8.0),
+                                            7.0,
                                             c1,
                                         );
-                                        painter.rect_filled(
-                                            egui::Rect::from_min_size(
-                                                r1.rect.min + egui::vec2(18.0, 0.0),
-                                                egui::vec2(14.0, 14.0),
-                                            ),
-                                            Rounding::same(4.0),
+                                        painter.circle_filled(
+                                            r1.rect.min + egui::vec2(26.0, 8.0),
+                                            7.0,
                                             c2,
                                         );
                                         if active {
-                                            ui.label(
-                                                egui::RichText::new("✓ Activo")
-                                                    .small()
-                                                    .strong()
-                                                    .color(p.accent_primary),
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    badge_pill(
+                                                        ui,
+                                                        "Activo",
+                                                        c1.gamma_multiply(0.20),
+                                                        c1,
+                                                    );
+                                                },
                                             );
                                         }
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.label(
-                                        egui::RichText::new(kind.display_name()).strong(),
+                                        egui::RichText::new(kind.display_name())
+                                            .strong()
+                                            .size(15.0),
                                     );
                                     ui.label(
                                         egui::RichText::new(subtitle)
                                             .small()
                                             .color(p.text_muted),
                                     );
-                                })
-                                .response
-                                .interact(egui::Sense::click());
+                                });
+                            let resp = frame_resp.response.interact(egui::Sense::click());
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if !active {
+                                    ui.painter().rect_stroke(
+                                        resp.rect,
+                                        Rounding::same(12.0),
+                                        Stroke::new(1.2_f32, c1),
+                                    );
+                                }
+                            }
                             resp.clicked()
                         };
 

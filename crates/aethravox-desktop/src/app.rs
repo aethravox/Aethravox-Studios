@@ -27,7 +27,8 @@ use crate::api::{
     spawn_ticket_detail, ApiEvent, AsyncRt,
 };
 use crate::theme::{
-    apply_theme_for_device, badge_pill, parse_hex_color, primary_button, Palette,
+    apply_theme_for_device, avatar_badge, badge_pill, parse_hex_color, primary_button,
+    secondary_button, Palette,
 };
 use crate::ui;
 
@@ -2381,13 +2382,12 @@ impl eframe::App for AethravoxApp {
             54.0
         };
 
-        // Top header bar
+        // Top header bar (estilo preview-look.css: superficie plana + borde inferior fino)
         egui::TopBottomPanel::top("top_header")
             .exact_height(top_h)
             .frame(
                 egui::Frame::none()
                     .fill(p.bg_surface)
-                    .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
                     .inner_margin(egui::Margin {
                         left: 14.0,
                         right: 14.0,
@@ -2397,6 +2397,14 @@ impl eframe::App for AethravoxApp {
             )
             .show(ctx, |ui| {
                 ui::sidebar::show_topbar(self, ui, ctx, &p);
+                let r = ui.clip_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(r.min.x, r.max.y - 0.5),
+                        egui::pos2(r.max.x, r.max.y - 0.5),
+                    ],
+                    egui::Stroke::new(1.0_f32, p.border_subtle),
+                );
             });
 
         if mobile && !show_vk {
@@ -2410,7 +2418,6 @@ impl eframe::App for AethravoxApp {
                 .frame(
                     egui::Frame::none()
                         .fill(p.bg_surface)
-                        .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
                         .inner_margin(egui::Margin {
                             left: 8.0,
                             right: 8.0,
@@ -2419,6 +2426,14 @@ impl eframe::App for AethravoxApp {
                         }),
                 )
                 .show(ctx, |ui| {
+                    let r = ui.clip_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r.min.x, r.min.y + 0.5),
+                            egui::pos2(r.max.x, r.min.y + 0.5),
+                        ],
+                        egui::Stroke::new(1.0_f32, p.border_subtle),
+                    );
                     ui::sidebar::show_mobile_bottom_bar(self, ui, ctx, &p);
                 });
         } else {
@@ -2428,7 +2443,7 @@ impl eframe::App for AethravoxApp {
             } else if matches!(resolved, DeviceProfile::Tv | DeviceProfile::Pdi) {
                 268.0
             } else {
-                228.0
+                232.0
             };
             egui::SidePanel::left("left_sidebar")
                 .resizable(false)
@@ -2436,11 +2451,18 @@ impl eframe::App for AethravoxApp {
                 .frame(
                     egui::Frame::none()
                         .fill(p.bg_surface)
-                        .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
                         .inner_margin(egui::Margin::same(10.0)),
                 )
                 .show(ctx, |ui| {
                     ui::sidebar::show_sidebar(self, ui, ctx, &p);
+                    let r = ui.clip_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r.max.x - 0.5, r.min.y),
+                            egui::pos2(r.max.x - 0.5, r.max.y),
+                        ],
+                        egui::Stroke::new(1.0_f32, p.border_subtle),
+                    );
                 });
         }
 
@@ -2450,14 +2472,21 @@ impl eframe::App for AethravoxApp {
                 .frame(
                     egui::Frame::none()
                         .fill(p.bg_surface)
-                        .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
                         .inner_margin(egui::Margin::symmetric(16.0, 4.0)),
                 )
                 .show(ctx, |ui| {
+                    let r = ui.clip_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r.min.x, r.min.y + 0.5),
+                            egui::pos2(r.max.x, r.min.y + 0.5),
+                        ],
+                        egui::Stroke::new(1.0_f32, p.border_subtle),
+                    );
                     ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new(
-                                "📺 Modo TV · Usa cruceta / Tab + Enter para seleccionar · Esc / Atrás vuelve al Hub",
+                                "Modo TV · Usa cruceta / Tab + Enter para seleccionar · Esc / Atrás vuelve al Hub",
                             )
                             .small()
                             .color(p.text_muted),
@@ -2526,22 +2555,32 @@ impl eframe::App for AethravoxApp {
             let mut start_dm: Option<String> = None;
             let mut add_friend: Option<String> = None;
             let mut open_avatar: Option<String> = None;
-            egui::Window::new(format!("👤 Perfil de @{}", prof.username))
+            egui::Window::new(format!("Perfil de @{}", prof.username))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .max_width(420.0)
                 .show(ctx, |ui| {
+                    let rcol = parse_hex_color(&prof.role_color, p.accent_secondary);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(&prof.display).heading().strong());
-                        let rcol = parse_hex_color(&prof.role_color, p.accent_secondary);
-                        badge_pill(
-                            ui,
-                            &prof.role_display,
-                            rcol.gamma_multiply(0.22),
-                            rcol,
-                        );
+                        avatar_badge(ui, &prof.display, rcol, 42.0, &p);
+                        ui.vertical(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new(&prof.display).heading().strong());
+                                badge_pill(
+                                    ui,
+                                    &prof.role_display,
+                                    rcol.gamma_multiply(0.22),
+                                    rcol,
+                                );
+                            });
+                            ui.label(
+                                egui::RichText::new(format!("@{}", prof.username))
+                                    .small()
+                                    .color(p.text_muted),
+                            );
+                        });
                     });
                     ui.label(
                         egui::RichText::new(format!("@{} · Miembro desde {}", prof.username, prof.created_at))
@@ -2589,13 +2628,13 @@ impl eframe::App for AethravoxApp {
                     }
                     ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
-                        if !prof.is_self && primary_button(ui, &p, "💬 Enviar DM").clicked() {
+                        if !prof.is_self && primary_button(ui, &p, "Enviar DM").clicked() {
                             start_dm = Some(prof.username.clone());
                         }
-                        if !prof.is_self && !prof.is_friend && ui.button("➕ Añadir amigo").clicked() {
+                        if !prof.is_self && !prof.is_friend && secondary_button(ui, &p, "Añadir amigo").clicked() {
                             add_friend = Some(prof.username.clone());
                         }
-                        if ui.button("Cerrar").clicked() {
+                        if secondary_button(ui, &p, "Cerrar").clicked() {
                             self.public_profile_modal = None;
                         }
                     });

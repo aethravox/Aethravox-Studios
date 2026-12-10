@@ -13,7 +13,7 @@ use crate::api::{
     spawn_start_dm,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, Palette};
+use crate::theme::{avatar_badge, badge_pill, card_frame, contrast_fg, elevated_frame, parse_hex_color, primary_button, Palette};
 
 enum GroupAction {
     FetchManage(i64),
@@ -662,38 +662,71 @@ fn show_conv_list(
                 let active = c.id == app.active_conv_id;
                 let frame = egui::Frame::none()
                     .fill(if active {
-                        p.accent_primary.gamma_multiply(0.16)
-                    } else {
                         p.bg_elevated
+                    } else {
+                        p.bg_base
                     })
                     .stroke(egui::Stroke::new(
                         1.0_f32,
                         if active { p.accent_primary } else { p.border_subtle },
                     ))
-                    .rounding(Rounding::same(8.0))
+                    .rounding(Rounding::same(10.0))
                     .inner_margin(egui::Margin::same(10.0));
-
-                let resp = frame
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&c.title).strong());
-                            if c.unread_count > 0 {
+                let frame_resp = frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let av_c = if c.is_group {
+                            p.accent_secondary
+                        } else {
+                            p.accent_primary
+                        };
+                        avatar_badge(ui, &c.title, av_c, 34.0, p);
+                        ui.add_space(2.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new(format!("● {}", c.unread_count))
-                                        .small()
-                                        .color(p.accent_primary),
+                                    egui::RichText::new(&c.title)
+                                        .strong()
+                                        .color(p.text_primary),
                                 );
-                            }
+                                if c.unread_count > 0 {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            badge_pill(
+                                                ui,
+                                                &c.unread_count.to_string(),
+                                                p.accent_primary,
+                                                contrast_fg(p.accent_primary),
+                                            );
+                                        },
+                                    );
+                                }
+                            });
+                            ui.label(
+                                egui::RichText::new(&c.last_message)
+                                    .small()
+                                    .color(p.text_muted),
+                            );
                         });
-                        ui.label(
-                            egui::RichText::new(&c.last_message)
-                                .small()
-                                .color(p.text_muted),
-                        );
-                    })
-                    .response
-                    .interact(egui::Sense::click());
+                    });
+                });
+                let resp = frame_resp.response.interact(egui::Sense::click());
+                if active {
+                    let r = resp.rect;
+                    let bar = egui::Rect::from_min_size(
+                        egui::pos2(r.min.x + 2.0, r.min.y + 8.0),
+                        egui::vec2(3.0, (r.height() - 16.0).max(8.0)),
+                    );
+                    ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
+                } else if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        Rounding::same(10.0),
+                        egui::Stroke::new(1.0_f32, p.border_strong),
+                    );
+                }
                 if resp.clicked() {
                     *clicked_conv = Some(c.id);
                 }
@@ -738,7 +771,22 @@ fn show_chat_pane(
             if show_back && ui.button("← Chats").clicked() {
                 app.mobile_detail_open = false;
             }
+            avatar_badge(
+                ui,
+                &active_title,
+                if is_group { p.accent_secondary } else { p.accent_primary },
+                30.0,
+                p,
+            );
             ui.heading(&active_title);
+            if is_group {
+                badge_pill(
+                    ui,
+                    "Grupo",
+                    p.accent_secondary.gamma_multiply(0.14),
+                    p.accent_secondary,
+                );
+            }
             if app.active_conv_id != 0 && !(is_group && app.chat_group_panel) {
                 if ui
                     .selectable_label(app.chat_select_mode, "☑ Seleccionar")
@@ -820,18 +868,28 @@ fn show_chat_pane(
                     let bg = if is_selected {
                         p.danger.gamma_multiply(0.14)
                     } else if m.is_mine {
-                        p.accent_primary.gamma_multiply(0.16)
+                        p.accent_primary.gamma_multiply(0.12)
                     } else {
                         p.bg_elevated
                     };
+                    let border = if is_selected {
+                        p.danger
+                    } else if m.is_mine {
+                        p.accent_primary.gamma_multiply(0.32)
+                    } else {
+                        p.border_subtle
+                    };
+                    let bubble_round = Rounding {
+                        nw: 14.0,
+                        ne: 14.0,
+                        sw: if m.is_mine { 14.0 } else { 4.0 },
+                        se: if m.is_mine { 4.0 } else { 14.0 },
+                    };
                     egui::Frame::none()
                         .fill(bg)
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            if is_selected { p.danger } else { p.border_subtle },
-                        ))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(egui::Margin::same(10.0))
+                        .stroke(egui::Stroke::new(1.0_f32, border))
+                        .rounding(bubble_round)
+                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 if app.chat_select_mode {
@@ -846,7 +904,16 @@ fn show_chat_pane(
                                         }
                                     }
                                 }
-                                ui.label(egui::RichText::new(&m.sender).strong().small());
+                                ui.label(
+                                    egui::RichText::new(&m.sender)
+                                        .strong()
+                                        .small()
+                                        .color(if m.is_mine {
+                                            p.accent_primary
+                                        } else {
+                                            p.accent_secondary
+                                        }),
+                                );
                                 ui.label(
                                     egui::RichText::new(&m.created_at)
                                         .small()
