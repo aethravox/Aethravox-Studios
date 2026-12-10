@@ -229,14 +229,15 @@ pub fn apply_theme_for_device(
         }
     }
 
-    // Scrollbars finos estilo preview-look.css
-    style.spacing.scroll.floating = true;
+    // Scrollbars finos estilo preview-look.css sin solapar contenido
+    style.spacing.scroll.floating = false;
     style.spacing.scroll.bar_width = 6.0;
-    style.spacing.scroll.floating_width = 3.0;
+    style.spacing.scroll.bar_inner_margin = 4.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
     style.spacing.scroll.dormant_background_opacity = 0.0;
     style.spacing.scroll.active_background_opacity = 0.0;
-    style.spacing.scroll.interact_background_opacity = 0.12;
-    style.spacing.scroll.dormant_handle_opacity = 0.35;
+    style.spacing.scroll.interact_background_opacity = 0.08;
+    style.spacing.scroll.dormant_handle_opacity = 0.45;
 
     let mut visuals = match mode {
         ColorMode::Dark => Visuals::dark(),
@@ -266,7 +267,7 @@ pub fn apply_theme_for_device(
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
 
-    visuals.widgets.inactive.bg_fill = p.bg_base;
+    visuals.widgets.inactive.bg_fill = p.bg_elevated;
     visuals.widgets.inactive.weak_bg_fill = p.bg_elevated;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
@@ -301,7 +302,6 @@ pub fn card_frame(p: &Palette) -> egui::Frame {
         .fill(p.bg_surface)
         .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .rounding(Rounding::same(12.0))
-        .shadow(surface_shadow(p))
         .inner_margin(egui::Margin::same(16.0))
 }
 
@@ -606,48 +606,55 @@ pub fn draw_nav_icon(painter: &egui::Painter, rect: Rect, icon: NavIcon, color: 
             );
         }
         NavIcon::Friends => {
-            painter.circle_stroke(Pos2::new(c.x - s * 0.28, c.y - s * 0.42), s * 0.38, st);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - s * 0.92, c.y + s * 0.85),
-                    Pos2::new(c.x - s * 0.56, c.y + s * 0.25),
-                ],
-                st,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - s * 0.56, c.y + s * 0.25),
-                    Pos2::new(c.x + s * 0.04, c.y + s * 0.25),
-                ],
-                st,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x + s * 0.04, c.y + s * 0.25),
-                    Pos2::new(c.x + s * 0.35, c.y + s * 0.85),
-                ],
-                st,
-            );
-            painter.circle_stroke(Pos2::new(c.x + s * 0.52, c.y - s * 0.30), s * 0.26, st);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x + s * 0.42, c.y + s * 0.26),
-                    Pos2::new(c.x + s * 0.96, c.y + s * 0.82),
-                ],
-                st,
-            );
+            // Persona principal
+            painter.circle_stroke(Pos2::new(c.x - s * 0.26, c.y - s * 0.42), s * 0.36, st);
+            let arc1: Vec<Pos2> = (0..=8)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 8.0);
+                    Pos2::new(
+                        c.x - s * 0.26 - s * 0.62 * a.cos(),
+                        c.y + s * 0.82 - s * 0.56 * a.sin(),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(arc1, st));
+            // Segunda persona al lado
+            painter.circle_stroke(Pos2::new(c.x + s * 0.50, c.y - s * 0.32), s * 0.26, st);
+            let arc2: Vec<Pos2> = (0..=6)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 6.0) * 0.55;
+                    Pos2::new(
+                        c.x + s * 0.46 + s * 0.48 * a.sin(),
+                        c.y + s * 0.82 - s * 0.45 * (1.0 - a.cos()),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(arc2, st));
         }
         NavIcon::Communities => {
-            painter.circle_stroke(c, s * 0.95, st);
+            painter.circle_stroke(c, s * 0.94, st);
             painter.line_segment(
                 [Pos2::new(c.x - s * 0.92, c.y), Pos2::new(c.x + s * 0.92, c.y)],
                 st,
             );
             painter.line_segment(
-                [Pos2::new(c.x, c.y - s * 0.95), Pos2::new(c.x, c.y + s * 0.95)],
+                [Pos2::new(c.x, c.y - s * 0.94), Pos2::new(c.x, c.y + s * 0.94)],
                 st,
             );
-            painter.circle_stroke(c, s * 0.48, Stroke::new(sw * 0.85, color.gamma_multiply(0.7)));
+            let left_arc: Vec<Pos2> = (-4..=4)
+                .map(|k| {
+                    let t = (k as f32) / 4.0 * std::f32::consts::FRAC_PI_2;
+                    Pos2::new(c.x - s * 0.44 * t.cos(), c.y + s * 0.94 * t.sin())
+                })
+                .collect();
+            let right_arc: Vec<Pos2> = (-4..=4)
+                .map(|k| {
+                    let t = (k as f32) / 4.0 * std::f32::consts::FRAC_PI_2;
+                    Pos2::new(c.x + s * 0.44 * t.cos(), c.y + s * 0.94 * t.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(left_arc, st));
+            painter.add(egui::Shape::line(right_arc, st));
         }
         NavIcon::Docs => {
             let r = Rect::from_center_size(c, egui::vec2(s * 1.55, s * 1.95));
@@ -817,8 +824,20 @@ pub fn draw_nav_icon(painter: &egui::Painter, rect: Rect, icon: NavIcon, color: 
             }
         }
         NavIcon::Moon => {
-            painter.circle_stroke(c, s * 0.78, st);
-            painter.circle_filled(Pos2::new(c.x + s * 0.32, c.y - s * 0.28), s * 0.42, color.gamma_multiply(0.22));
+            // Luna creciente geométrica
+            let mut pts = Vec::new();
+            let r_out = s * 0.88;
+            for i in 0..=10 {
+                let a = 0.55 + (i as f32 / 10.0) * (std::f32::consts::TAU - 1.75);
+                pts.push(Pos2::new(c.x + r_out * a.cos(), c.y + r_out * a.sin()));
+            }
+            let r_in = s * 0.62;
+            let shift = Pos2::new(c.x + s * 0.34, c.y - s * 0.22);
+            for i in (0..=8).rev() {
+                let a = 0.85 + (i as f32 / 8.0) * (std::f32::consts::TAU - 2.35);
+                pts.push(Pos2::new(shift.x + r_in * a.cos(), shift.y + r_in * a.sin()));
+            }
+            painter.add(egui::Shape::closed_line(pts, st));
         }
         NavIcon::Menu => {
             for dy in [-0.55_f32, 0.0, 0.55] {
@@ -901,9 +920,18 @@ pub fn draw_nav_icon(painter: &egui::Painter, rect: Rect, icon: NavIcon, color: 
             );
         }
         NavIcon::Lock => {
-            let body = Rect::from_center_size(Pos2::new(c.x, c.y + s * 0.25), egui::vec2(s * 1.35, s * 1.05));
-            painter.rect_stroke(body, Rounding::same(2.0), st);
-            painter.circle_stroke(Pos2::new(c.x, c.y - s * 0.42), s * 0.40, st);
+            let body = Rect::from_center_size(Pos2::new(c.x, c.y + s * 0.30), egui::vec2(s * 1.40, s * 1.02));
+            painter.rect_stroke(body, Rounding::same(2.5), st);
+            let shackle: Vec<Pos2> = (0..=8)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 8.0);
+                    Pos2::new(
+                        c.x - s * 0.42 * a.cos(),
+                        c.y - s * 0.22 - s * 0.56 * a.sin(),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(shackle, st));
         }
         NavIcon::Close => {
             let d = s * 0.62;

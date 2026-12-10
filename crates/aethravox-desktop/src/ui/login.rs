@@ -8,7 +8,7 @@ use crate::api::{spawn_link_consume, spawn_login, spawn_recover, spawn_register,
 use crate::app::AethravoxApp;
 use crate::theme::{
     draw_brand_emblem, paint_ambient_glow, primary_button, secondary_button, segmented_tab,
-    surface_shadow, Palette,
+    Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
@@ -55,10 +55,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                 .fill(p.bg_surface)
                 .stroke(Stroke::new(1.0_f32, p.border_strong))
                 .rounding(Rounding::same(16.0))
-                .shadow(surface_shadow(p))
                 .inner_margin(egui::Margin::same(if mobile { 16.0 } else { 26.0 }))
                 .show(ui, |ui| {
                     ui.set_width(card_w);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
 
                     // Pestañas segmentadas estilo auth-tabs
                     egui::Frame::none()
@@ -67,26 +67,58 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                         .rounding(Rounding::same(11.0))
                         .inner_margin(egui::Margin::same(4.0))
                         .show(ui, |ui| {
-                            ui.columns(4, |cols| {
-                                let tabs = [
-                                    (0u8, "Entrar"),
-                                    (1u8, "Registro"),
-                                    (2u8, "Recuperar"),
-                                    (3u8, "Vincular"),
-                                ];
-                                for (idx, (mode, lbl)) in tabs.into_iter().enumerate() {
-                                    cols[idx].vertical_centered_justified(|ui| {
-                                        if segmented_tab(ui, p, app.auth_mode == mode, lbl)
-                                            .clicked()
-                                        {
-                                            app.auth_mode = mode;
-                                            app.auth_tab_register = mode == 1;
-                                            app.auth_error = None;
-                                            app.auth_info = None;
-                                        }
-                                    });
-                                }
-                            });
+                            let tabs = [
+                                (0u8, "Entrar"),
+                                (1u8, "Registro"),
+                                (2u8, "Recuperar"),
+                                (3u8, "Vincular"),
+                            ];
+                            if card_w < 380.0 {
+                                ui.columns(2, |cols| {
+                                    for (idx, (mode, lbl)) in tabs[..2].iter().copied().enumerate() {
+                                        cols[idx].vertical_centered_justified(|ui| {
+                                            if segmented_tab(ui, p, app.auth_mode == mode, lbl)
+                                                .clicked()
+                                            {
+                                                app.auth_mode = mode;
+                                                app.auth_tab_register = mode == 1;
+                                                app.auth_error = None;
+                                                app.auth_info = None;
+                                            }
+                                        });
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                ui.columns(2, |cols| {
+                                    for (idx, (mode, lbl)) in tabs[2..].iter().copied().enumerate() {
+                                        cols[idx].vertical_centered_justified(|ui| {
+                                            if segmented_tab(ui, p, app.auth_mode == mode, lbl)
+                                                .clicked()
+                                            {
+                                                app.auth_mode = mode;
+                                                app.auth_tab_register = mode == 1;
+                                                app.auth_error = None;
+                                                app.auth_info = None;
+                                            }
+                                        });
+                                    }
+                                });
+                            } else {
+                                ui.columns(4, |cols| {
+                                    for (idx, (mode, lbl)) in tabs.into_iter().enumerate() {
+                                        cols[idx].vertical_centered_justified(|ui| {
+                                            if segmented_tab(ui, p, app.auth_mode == mode, lbl)
+                                                .clicked()
+                                            {
+                                                app.auth_mode = mode;
+                                                app.auth_tab_register = mode == 1;
+                                                app.auth_error = None;
+                                                app.auth_info = None;
+                                            }
+                                        });
+                                    }
+                                });
+                            }
                         });
 
                     ui.add_space(16.0);
@@ -406,6 +438,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                         {
                             app.legal_modal = Some("terminos");
                         }
+                    });
                     });
                 });
 

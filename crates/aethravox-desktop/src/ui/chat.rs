@@ -683,30 +683,39 @@ fn show_conv_list(
                         avatar_badge(ui, &c.title, av_c, 34.0, p);
                         ui.add_space(2.0);
                         ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(&c.title)
-                                        .strong()
-                                        .color(p.text_primary),
-                                );
-                                if c.unread_count > 0 {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if c.unread_count > 0 {
+                                        badge_pill(
+                                            ui,
+                                            &c.unread_count.to_string(),
+                                            p.accent_primary,
+                                            contrast_fg(p.accent_primary),
+                                        );
+                                    }
                                     ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            badge_pill(
-                                                ui,
-                                                &c.unread_count.to_string(),
-                                                p.accent_primary,
-                                                contrast_fg(p.accent_primary),
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&c.title)
+                                                        .strong()
+                                                        .color(p.text_primary),
+                                                )
+                                                .truncate(),
                                             );
                                         },
                                     );
-                                }
-                            });
-                            ui.label(
-                                egui::RichText::new(&c.last_message)
-                                    .small()
-                                    .color(p.text_muted),
+                                },
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&c.last_message)
+                                        .small()
+                                        .color(p.text_muted),
+                                )
+                                .truncate(),
                             );
                         });
                     });

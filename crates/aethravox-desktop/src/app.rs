@@ -2383,7 +2383,9 @@ impl eframe::App for AethravoxApp {
         };
 
         // Top header bar (estilo preview-look.css: superficie plana + borde inferior fino)
+        let screen_r = ctx.screen_rect();
         egui::TopBottomPanel::top("top_header")
+            .show_separator_line(false)
             .exact_height(top_h)
             .frame(
                 egui::Frame::none()
@@ -2397,12 +2399,9 @@ impl eframe::App for AethravoxApp {
             )
             .show(ctx, |ui| {
                 ui::sidebar::show_topbar(self, ui, ctx, &p);
-                let r = ui.clip_rect();
+                let y = ui.max_rect().max.y + 7.0;
                 ui.painter().line_segment(
-                    [
-                        egui::pos2(r.min.x, r.max.y - 0.5),
-                        egui::pos2(r.max.x, r.max.y - 0.5),
-                    ],
+                    [egui::pos2(screen_r.min.x, y), egui::pos2(screen_r.max.x, y)],
                     egui::Stroke::new(1.0_f32, p.border_subtle),
                 );
             });
@@ -2414,6 +2413,7 @@ impl eframe::App for AethravoxApp {
                 6.0
             };
             egui::TopBottomPanel::bottom("mobile_nav")
+                .show_separator_line(false)
                 .exact_height(56.0 + safe_bottom)
                 .frame(
                     egui::Frame::none()
@@ -2426,12 +2426,9 @@ impl eframe::App for AethravoxApp {
                         }),
                 )
                 .show(ctx, |ui| {
-                    let r = ui.clip_rect();
+                    let y = ui.max_rect().min.y - 5.0;
                     ui.painter().line_segment(
-                        [
-                            egui::pos2(r.min.x, r.min.y + 0.5),
-                            egui::pos2(r.max.x, r.min.y + 0.5),
-                        ],
+                        [egui::pos2(screen_r.min.x, y), egui::pos2(screen_r.max.x, y)],
                         egui::Stroke::new(1.0_f32, p.border_subtle),
                     );
                     ui::sidebar::show_mobile_bottom_bar(self, ui, ctx, &p);
@@ -2446,6 +2443,7 @@ impl eframe::App for AethravoxApp {
                 232.0
             };
             egui::SidePanel::left("left_sidebar")
+                .show_separator_line(false)
                 .resizable(false)
                 .exact_width(side_w)
                 .frame(
@@ -2455,11 +2453,12 @@ impl eframe::App for AethravoxApp {
                 )
                 .show(ctx, |ui| {
                     ui::sidebar::show_sidebar(self, ui, ctx, &p);
-                    let r = ui.clip_rect();
+                    let r = ui.max_rect();
+                    let x = r.max.x + 9.0;
                     ui.painter().line_segment(
                         [
-                            egui::pos2(r.max.x - 0.5, r.min.y),
-                            egui::pos2(r.max.x - 0.5, r.max.y),
+                            egui::pos2(x, r.min.y - 10.0),
+                            egui::pos2(x, r.max.y + 10.0),
                         ],
                         egui::Stroke::new(1.0_f32, p.border_subtle),
                     );
@@ -2468,6 +2467,7 @@ impl eframe::App for AethravoxApp {
 
         if resolved == DeviceProfile::Tv {
             egui::TopBottomPanel::bottom("tv_hint_bar")
+                .show_separator_line(false)
                 .exact_height(32.0)
                 .frame(
                     egui::Frame::none()
@@ -2475,12 +2475,9 @@ impl eframe::App for AethravoxApp {
                         .inner_margin(egui::Margin::symmetric(16.0, 4.0)),
                 )
                 .show(ctx, |ui| {
-                    let r = ui.clip_rect();
+                    let y = ui.max_rect().min.y - 3.0;
                     ui.painter().line_segment(
-                        [
-                            egui::pos2(r.min.x, r.min.y + 0.5),
-                            egui::pos2(r.max.x, r.min.y + 0.5),
-                        ],
+                        [egui::pos2(screen_r.min.x, y), egui::pos2(screen_r.max.x, y)],
                         egui::Stroke::new(1.0_f32, p.border_subtle),
                     );
                     ui.horizontal(|ui| {

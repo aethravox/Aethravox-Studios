@@ -1,10 +1,10 @@
 use aethravox_core::WebAppDto;
-use egui::{Color32, Pos2, Rect, Rounding, Stroke};
+use egui::{Color32, Pos2, Rounding, Stroke};
 
 use crate::app::AethravoxApp;
 use crate::theme::{
     avatar_badge, badge_pill, card_frame, contrast_fg, draw_nav_icon, icon_for_slug,
-    paint_ambient_glow, parse_hex_color, surface_shadow, NavIcon, Palette,
+    paint_ambient_glow, parse_hex_color, NavIcon, Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
@@ -180,15 +180,16 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 p.accent_primary
                             };
 
+                            let inner_w = (card_w - 28.0).max(180.0);
                             let frame_resp = egui::Frame::none()
                                 .fill(p.bg_surface)
                                 .stroke(Stroke::new(1.0_f32, p.border_subtle))
                                 .rounding(Rounding::same(12.0))
-                                .shadow(surface_shadow(p))
                                 .inner_margin(egui::Margin::same(14.0))
                                 .show(ui, |ui| {
-                                    ui.set_width((card_w - 28.0).max(180.0));
-                                    ui.set_min_height(104.0);
+                                    ui.set_width(inner_w);
+                                    ui.set_max_width(inner_w);
+                                    ui.set_min_height(126.0);
 
                                     // Cabecera de tarjeta: tile de icono + título + badge
                                     ui.horizontal(|ui| {
@@ -251,10 +252,17 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     });
 
                                     ui.add_space(8.0);
-                                    ui.label(
-                                        egui::RichText::new(&w.description)
-                                            .small()
-                                            .color(p.text_secondary),
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(inner_w, 38.0),
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.set_max_width(inner_w);
+                                            ui.label(
+                                                egui::RichText::new(&w.description)
+                                                    .small()
+                                                    .color(p.text_secondary),
+                                            );
+                                        },
                                     );
                                     ui.add_space(8.0);
 
@@ -310,7 +318,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     p.border_strong
                                 };
                                 ui.painter().rect_stroke(
-                                    Rect::from_min_size(resp.rect.min, resp.rect.size()),
+                                    resp.rect,
                                     Rounding::same(12.0),
                                     Stroke::new(1.5_f32, highlight),
                                 );

@@ -231,6 +231,7 @@ fn show_aris_list(
             .show(ui, |ui| {
                 for c in &app.aris_chats {
                     let active = c.id == app.active_aris_chat_id;
+                    let mut acted = false;
                     let fr = egui::Frame::none()
                         .fill(if active { p.bg_elevated } else { p.bg_base })
                         .stroke(egui::Stroke::new(
@@ -238,54 +239,60 @@ fn show_aris_list(
                             if active { p.accent_primary } else { p.border_subtle },
                         ))
                         .rounding(Rounding::same(9.0))
-                        .inner_margin(egui::Margin::symmetric(10.0, 7.0))
+                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let label = if c.pinned {
-                                    format!("📌 {}", c.title)
-                                } else {
-                                    c.title.clone()
-                                };
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(label).color(if active {
-                                                p.text_primary
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button("🗑")
+                                        .on_hover_text("Eliminar chat")
+                                        .clicked()
+                                    {
+                                        *delete_chat = Some(c.id);
+                                        acted = true;
+                                    }
+                                    if ui
+                                        .small_button("📌")
+                                        .on_hover_text("Fijar / Desfijar")
+                                        .clicked()
+                                    {
+                                        *pin_chat = Some(c.id);
+                                        acted = true;
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let label = if c.pinned {
+                                                format!("📌 {}", c.title)
                                             } else {
-                                                p.text_secondary
-                                            }),
-                                        )
-                                        .fill(egui::Color32::TRANSPARENT)
-                                        .stroke(egui::Stroke::NONE),
-                                    )
-                                    .clicked()
-                                {
-                                    *select_chat = Some(c.id);
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .small_button("🗑")
-                                            .on_hover_text("Eliminar chat")
-                                            .clicked()
-                                        {
-                                            *delete_chat = Some(c.id);
-                                        }
-                                        if ui
-                                            .small_button("📌")
-                                            .on_hover_text("Fijar / Desfijar")
-                                            .clicked()
-                                        {
-                                            *pin_chat = Some(c.id);
-                                        }
-                                    },
-                                );
-                            });
+                                                c.title.clone()
+                                            };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(label).color(if active {
+                                                        p.text_primary
+                                                    } else {
+                                                        p.text_secondary
+                                                    }),
+                                                )
+                                                .truncate(),
+                                            );
+                                        },
+                                    );
+                                },
+                            );
                         });
+                    let row_resp = fr.response.interact(egui::Sense::click());
+                    if row_resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if row_resp.clicked() && !acted {
+                        *select_chat = Some(c.id);
+                    }
                     if active {
-                        let r = fr.response.rect;
+                        let r = row_resp.rect;
                         let bar = egui::Rect::from_min_size(
                             egui::pos2(r.min.x + 2.0, r.min.y + 6.0),
                             egui::vec2(3.0, (r.height() - 12.0).max(8.0)),

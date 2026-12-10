@@ -68,7 +68,7 @@ pub fn show_topbar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Contex
             .color(p.text_primary),
         );
 
-        if !mobile {
+        if !mobile && ctx.screen_rect().width() >= 1060.0 {
             ui.label(egui::RichText::new("/").color(p.border_strong));
             ui.label(
                 egui::RichText::new("AI Engineers · App Dev · Games")
@@ -317,119 +317,121 @@ pub fn show_sidebar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Conte
                     .rounding(Rounding::same(10.0))
                     .inner_margin(egui::Margin::same(8.0))
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("TEMA Y PANTALLA")
-                                .small()
-                                .strong()
-                                .color(p.text_muted),
-                        );
-                        ui.add_space(4.0);
+                        ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.label(
+                                egui::RichText::new("TEMA Y PANTALLA")
+                                    .small()
+                                    .strong()
+                                    .color(p.text_muted),
+                            );
+                            ui.add_space(5.0);
 
-                        let themes = [
-                            (ThemeKind::Aethravox, "Aethra", Color32::from_rgb(224, 163, 8)),
-                            (ThemeKind::Shadow, "Shadow", Color32::from_rgb(147, 51, 234)),
-                            (ThemeKind::CommonCents, "Cents", Color32::from_rgb(34, 197, 94)),
-                        ];
-                        ui.columns(3, |cols| {
-                            for (idx, (t, name, swatch)) in themes.into_iter().enumerate() {
-                                let selected = app.theme == t;
-                                cols[idx].vertical(|ui| {
-                                    let w = ui.available_width();
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        egui::vec2(w, 26.0),
-                                        egui::Sense::click(),
-                                    );
-                                    if resp.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    }
-                                    let painter = ui.painter();
-                                    let fill = if selected {
-                                        p.bg_elevated
-                                    } else if resp.hovered() {
-                                        p.bg_surface
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
-                                    painter.rect_filled(rect, Rounding::same(6.0), fill);
-                                    painter.rect_stroke(
-                                        rect,
-                                        Rounding::same(6.0),
-                                        Stroke::new(
-                                            1.0_f32,
-                                            if selected { swatch } else { p.border_subtle },
-                                        ),
-                                    );
-                                    painter.circle_filled(
-                                        Pos2::new(rect.min.x + 9.0, rect.center().y),
-                                        3.5,
-                                        swatch,
-                                    );
-                                    painter.text(
-                                        Pos2::new(rect.min.x + 17.0, rect.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        name,
-                                        egui::FontId::proportional(11.0),
-                                        if selected { p.text_primary } else { p.text_secondary },
-                                    );
-                                    if resp.clicked() {
-                                        app.set_theme(ctx, t);
-                                    }
-                                });
-                            }
-                        });
-
-                        ui.add_space(5.0);
-                        egui::Frame::none()
-                            .fill(p.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                            .rounding(Rounding::same(7.0))
-                            .inner_margin(egui::Margin::same(2.0))
-                            .show(ui, |ui| {
-                                let modes = [
-                                    (DeviceProfile::Auto, "Auto"),
-                                    (DeviceProfile::Tv, "TV"),
-                                    (DeviceProfile::Pdi, "PDI"),
-                                    (DeviceProfile::Mobile, "Móv"),
-                                ];
-                                ui.columns(4, |cols| {
-                                    for (idx, (dp, name)) in modes.into_iter().enumerate() {
-                                        let sel = app.device_profile == dp;
-                                        cols[idx].vertical(|ui| {
-                                            let w = ui.available_width();
-                                            let (rect, resp) = ui.allocate_exact_size(
-                                                egui::vec2(w, 22.0),
-                                                egui::Sense::click(),
-                                            );
-                                            if resp.hovered() {
-                                                ui.ctx()
-                                                    .set_cursor_icon(egui::CursorIcon::PointingHand);
-                                            }
-                                            let painter = ui.painter();
-                                            if sel {
-                                                painter.rect_filled(
-                                                    rect,
-                                                    Rounding::same(5.0),
-                                                    p.bg_elevated,
-                                                );
-                                            }
-                                            painter.text(
-                                                rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                name,
-                                                egui::FontId::proportional(11.0),
-                                                if sel {
-                                                    p.accent_primary
-                                                } else {
-                                                    p.text_muted
-                                                },
-                                            );
-                                            if resp.clicked() {
-                                                app.set_device_profile(ctx, dp);
-                                            }
-                                        });
-                                    }
-                                });
+                            let themes = [
+                                (ThemeKind::Aethravox, "Aethra", Color32::from_rgb(224, 163, 8)),
+                                (ThemeKind::Shadow, "Shadow", Color32::from_rgb(147, 51, 234)),
+                                (ThemeKind::CommonCents, "Cents", Color32::from_rgb(34, 197, 94)),
+                            ];
+                            ui.columns(3, |cols| {
+                                for (idx, (t, name, swatch)) in themes.into_iter().enumerate() {
+                                    let selected = app.theme == t;
+                                    cols[idx].vertical(|ui| {
+                                        let w = ui.available_width();
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(w, 26.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if resp.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                        let painter = ui.painter();
+                                        let fill = if selected {
+                                            p.bg_elevated
+                                        } else if resp.hovered() {
+                                            p.bg_surface
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        painter.rect_filled(rect, Rounding::same(6.0), fill);
+                                        painter.rect_stroke(
+                                            rect,
+                                            Rounding::same(6.0),
+                                            Stroke::new(
+                                                1.0_f32,
+                                                if selected { swatch } else { p.border_subtle },
+                                            ),
+                                        );
+                                        painter.circle_filled(
+                                            Pos2::new(rect.min.x + 8.0, rect.center().y),
+                                            3.0,
+                                            swatch,
+                                        );
+                                        painter.text(
+                                            Pos2::new(rect.min.x + 14.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            name,
+                                            egui::FontId::proportional(10.5),
+                                            if selected { p.text_primary } else { p.text_secondary },
+                                        );
+                                        if resp.clicked() {
+                                            app.set_theme(ctx, t);
+                                        }
+                                    });
+                                }
                             });
+
+                            ui.add_space(6.0);
+                            egui::Frame::none()
+                                .fill(p.bg_surface)
+                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                                .rounding(Rounding::same(7.0))
+                                .inner_margin(egui::Margin::same(2.0))
+                                .show(ui, |ui| {
+                                    let modes = [
+                                        (DeviceProfile::Auto, "Auto"),
+                                        (DeviceProfile::Tv, "TV"),
+                                        (DeviceProfile::Pdi, "PDI"),
+                                        (DeviceProfile::Mobile, "Móv"),
+                                    ];
+                                    ui.columns(4, |cols| {
+                                        for (idx, (dp, name)) in modes.into_iter().enumerate() {
+                                            let sel = app.device_profile == dp;
+                                            cols[idx].vertical(|ui| {
+                                                let w = ui.available_width();
+                                                let (rect, resp) = ui.allocate_exact_size(
+                                                    egui::vec2(w, 22.0),
+                                                    egui::Sense::click(),
+                                                );
+                                                if resp.hovered() {
+                                                    ui.ctx()
+                                                        .set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+                                                let painter = ui.painter();
+                                                if sel {
+                                                    painter.rect_filled(
+                                                        rect,
+                                                        Rounding::same(5.0),
+                                                        p.bg_elevated,
+                                                    );
+                                                }
+                                                painter.text(
+                                                    rect.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    name,
+                                                    egui::FontId::proportional(10.8),
+                                                    if sel {
+                                                        p.accent_primary
+                                                    } else {
+                                                        p.text_muted
+                                                    },
+                                                );
+                                                if resp.clicked() {
+                                                    app.set_device_profile(ctx, dp);
+                                                }
+                                            });
+                                        }
+                                    });
+                                });
+                        });
                     });
             });
         }
