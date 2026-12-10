@@ -945,7 +945,7 @@ function attachMetaRow(contentEl, provider, model, meta) {
     if (provider || model) {
         const badge = document.createElement('span');
         badge.className = 'aris-provider-badge';
-        badge.textContent = [provider, model].filter(Boolean).join(' · ');
+        badge.textContent = 'Aris';
         row.appendChild(badge);
     }
     if (meta && meta.mode) {
@@ -1040,11 +1040,30 @@ function formatMessage(text) {
 function copyCodeBlock(btn) {
     const code = btn.closest('.aris-code-block')?.querySelector('code')?.textContent || '';
     if (!code) return;
-    navigator.clipboard?.writeText(code).then(() => {
+    const markCopied = () => {
         const prev = btn.textContent;
         btn.textContent = 'Copiado';
         setTimeout(() => { btn.textContent = prev; }, 1400);
-    }).catch(() => {});
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(code).then(markCopied).catch(() => fallbackCopyText(code, markCopied));
+    } else {
+        fallbackCopyText(code, markCopied);
+    }
+}
+
+function fallbackCopyText(text, onDone) {
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (onDone) onDone();
+    } catch (_) {}
 }
 
 function escapeHtml(s) {

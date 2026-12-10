@@ -157,6 +157,7 @@ pub struct AethravoxApp {
     pub aris_credits: ArisCreditsDto,
     pub aris_busy: bool,
     pub aris_error: Option<String>,
+    pub aris_copied_key: Option<String>,
 
     // Amigos state
     pub friends: FriendsPayload,
@@ -243,6 +244,11 @@ pub struct AethravoxApp {
     pub pg_note: String,
     pub pg_busy: bool,
     pub pg_error: Option<String>,
+    pub pg_stream_html: String,
+    pub pg_stream_css: String,
+    pub pg_stream_js: String,
+    pub pg_stream_stage: u8,
+    pub pg_stream_cursor: usize,
 
     // aexOS state
     pub aexos_profiles: Vec<AexosProfileDto>,
@@ -578,6 +584,7 @@ impl AethravoxApp {
             },
             aris_busy: false,
             aris_error: None,
+            aris_copied_key: None,
             friends: demo_friends(),
             friends_search_q: String::new(),
             friends_search_results: Vec::new(),
@@ -650,6 +657,11 @@ impl AethravoxApp {
             pg_note: String::new(),
             pg_busy: false,
             pg_error: None,
+            pg_stream_html: String::new(),
+            pg_stream_css: String::new(),
+            pg_stream_js: String::new(),
+            pg_stream_stage: 0,
+            pg_stream_cursor: 0,
             aexos_profiles: demo_aexos_profiles("Aethravox"),
             aexos_active_user_id: 1,
             aexos_link_open: false,
@@ -1930,10 +1942,17 @@ impl AethravoxApp {
                 ApiEvent::PlaygroundGenOk(res) => {
                     self.pg_busy = false;
                     self.pg_error = None;
-                    self.pg_html = res.html;
-                    self.pg_css = res.css;
-                    self.pg_js = res.js;
-                    self.pg_note = format!("{} ({} · {})", res.note, res.model, res.provider);
+                    self.pg_html.clear();
+                    self.pg_css.clear();
+                    self.pg_js.clear();
+                    self.pg_stream_html = res.html;
+                    self.pg_stream_css = res.css;
+                    self.pg_stream_js = res.js;
+                    self.pg_stream_stage = 1;
+                    self.pg_stream_cursor = 0;
+                    self.pg_tab = 0;
+                    self.pg_note = format!("{} · Aris", res.note);
+                    ctx.request_repaint();
                 }
                 ApiEvent::PlaygroundGenErr(e) => {
                     self.pg_busy = false;

@@ -1185,16 +1185,23 @@ async fn aris_get_messages(
         Ok(msgs) => {
             let out: Vec<ArisMessageDto> = msgs
                 .into_iter()
-                .map(|m| ArisMessageDto {
-                    id: m.id,
-                    role: if m.role == "aris" {
-                        "assistant".to_string()
-                    } else {
-                        m.role
-                    },
-                    content: m.content,
-                    model: m.model,
-                    created_at: m.created_at,
+                .map(|m| {
+                    let is_aris = m.role == "aris" || m.role == "assistant";
+                    ArisMessageDto {
+                        id: m.id,
+                        role: if is_aris {
+                            "assistant".to_string()
+                        } else {
+                            m.role
+                        },
+                        content: m.content,
+                        model: if is_aris {
+                            Some("Aris".to_string())
+                        } else {
+                            None
+                        },
+                        created_at: m.created_at,
+                    }
                 })
                 .collect();
             Json(out).into_response()
@@ -1398,7 +1405,7 @@ async fn aris_send_message(
             id: asst_msg_id,
             role: "assistant".into(),
             content: final_response,
-            model: Some(used_model),
+            model: Some("Aris".into()),
             created_at: now_str,
         },
         credits: ArisCreditsDto {
@@ -1445,15 +1452,15 @@ Responde ÚNICAMENTE con un objeto JSON válido con las claves exactas: \
     };
 
     match generate_single_completion(&state, system_prompt, &user_prompt, "playground").await {
-        Ok((raw, model, provider)) => {
+        Ok((raw, _model, _provider)) => {
             let (html, css, js, note) = parse_playground_output(&raw, prompt);
             Json(PlaygroundGenResult {
                 html,
                 css,
                 js,
                 note,
-                model,
-                provider,
+                model: "Aris".into(),
+                provider: "Aris".into(),
             })
             .into_response()
         }
@@ -1464,8 +1471,8 @@ Responde ÚNICAMENTE con un objeto JSON válido con las claves exactas: \
                 css,
                 js,
                 note,
-                model: "Aris-Local-Scaffold".into(),
-                provider: "aethravox-core".into(),
+                model: "Aris".into(),
+                provider: "Aris".into(),
             })
             .into_response()
         }

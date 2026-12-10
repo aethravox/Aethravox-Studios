@@ -7,8 +7,8 @@ use crate::api::{
 };
 use crate::app::AethravoxApp;
 use crate::theme::{
-    badge_pill, contrast_fg, draw_nav_icon, paint_ambient_glow, secondary_button,
-    segmented_tab, NavIcon, Palette,
+    contrast_fg, draw_nav_icon, paint_ambient_glow, secondary_button, segmented_tab, NavIcon,
+    Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
@@ -132,6 +132,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             );
             app.active_aris_chat_id = next_id;
             app.aris_messages.clear();
+            app.aris_copied_key = None;
         } else {
             spawn_aris_create_chat(
                 &app.rt,
@@ -147,6 +148,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     if let Some(cid) = select_chat {
         app.active_aris_chat_id = cid;
         app.aris_error = None;
+        app.aris_copied_key = None;
         app.mobile_detail_open = true;
         if !app.offline_mode && app.token.is_some() {
             spawn_aris_messages(
@@ -226,7 +228,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     app.aris_mode.label(),
                     prompt
                 ),
-                model: Some("aris-demo".into()),
+                model: Some("Aris".into()),
                 created_at: "Ahora".into(),
             });
         } else if app.active_aris_chat_id > 0 {
@@ -684,6 +686,8 @@ fn show_aris_pane(
                     );
 
                     // Messages ScrollArea occupying exact remaining height
+                    let copied_key = app.aris_copied_key.clone();
+                    let mut copy_action: Option<(String, String)> = None;
                     let scroll_h = ui.available_height().max(80.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(width, scroll_h),
@@ -766,27 +770,69 @@ fn show_aris_pane(
 
                                             let body_font =
                                                 egui::TextStyle::Body.resolve(ui.style());
-                                            let max_bubble_w =
-                                                (row_w * 0.74).clamp(200.0, 620.0);
+                                            let mono_font = egui::FontId::monospace(12.5);
 
                                             for m in &app.aris_messages {
                                                 let is_user = m.role == "user";
-                                                let galley = ui.fonts(|f| {
-                                                    f.layout(
-                                                        m.content.clone(),
-                                                        body_font.clone(),
-                                                        p.text_primary,
-                                                        (max_bubble_w - 28.0).max(120.0),
-                                                    )
-                                                });
-                                                let header_min_w = if is_user {
-                                                    130.0
-                                                } else if m.model.is_some() {
-                                                    230.0
+                                                let has_code = !is_user && m.content.contains("```");
+                                                let max_bubble_w = if has_code {
+                                                    (row_w * 0.86).clamp(240.0, 680.0)
                                                 } else {
-                                                    150.0
+                                                    (row_w * 0.74).clamp(200.0, 620.0)
                                                 };
-                                                let desired_w = (galley.size().x + 30.0)
+                                                let text_wrap_w = (max_bubble_w - 28.0).max(120.0);
+
+                                                enum PreparedSeg {
+                                                    Text(std::sync::Arc<egui::Galley>),
+                                                    Code { lang: String, code: String },
+                                                }
+
+                                                let raw_segments = if is_user {
+                                                    vec![ArisSegment::Text(m.content.clone())]
+                                                } else {
+                                                    parse_aris_segments(&m.content)
+                                                };
+
+                                                let mut prepared: Vec<PreparedSeg> =
+                                                    Vec::with_capacity(raw_segments.len());
+                                                let mut max_seg_w = 0.0_f32;
+                                                for seg in raw_segments {
+                                                    match seg {
+                                                        ArisSegment::Text(t) => {
+                                                            let g = ui.fonts(|f| {
+                                                                f.layout(
+                                                                    t,
+                                                                    body_font.clone(),
+                                                                    p.text_primary,
+                                                                    text_wrap_w,
+                                                                )
+                                                            });
+                                                            max_seg_w = max_seg_w.max(g.size().x);
+                                                            prepared.push(PreparedSeg::Text(g));
+                                                        }
+                                                        ArisSegment::Code { lang, code } => {
+                                                            let cg = ui.fonts(|f| {
+                                                                f.layout(
+                                                                    code.clone(),
+                                                                    mono_font.clone(),
+                                                                    p.text_primary,
+                                                                    f32::INFINITY,
+                                                                )
+                                                            });
+                                                            max_seg_w = max_seg_w
+                                                                .max(cg.size().x + 26.0)
+                                                                .max(260.0);
+                                                            prepared.push(PreparedSeg::Code {
+                                                                lang,
+                                                                code,
+                                                            });
+                                                        }
+                                                    }
+                                                }
+
+                                                let header_min_w =
+                                                    if is_user { 130.0 } else { 220.0 };
+                                                let desired_w = (max_seg_w + 30.0)
                                                     .max(header_min_w)
                                                     .min(max_bubble_w);
 
@@ -828,8 +874,8 @@ fn show_aris_pane(
                                                                 ui.set_width(inner_w);
                                                                 ui.set_max_width(inner_w);
                                                                 ui.spacing_mut().item_spacing =
-                                                                    egui::vec2(6.0, 5.0);
-                                                                ui.horizontal_wrapped(|ui| {
+                                                                    egui::vec2(6.0, 6.0);
+                                                                ui.horizontal(|ui| {
                                                                     if !is_user {
                                                                         let (sp_r, _) = ui
                                                                             .allocate_exact_size(
@@ -861,14 +907,6 @@ fn show_aris_pane(
                                                                             p.accent_secondary
                                                                         }),
                                                                     );
-                                                                    if let Some(model) = &m.model {
-                                                                        badge_pill(
-                                                                            ui,
-                                                                            model,
-                                                                            p.bg_base,
-                                                                            p.text_muted,
-                                                                        );
-                                                                    }
                                                                     ui.label(
                                                                         egui::RichText::new(
                                                                             &m.created_at,
@@ -876,8 +914,147 @@ fn show_aris_pane(
                                                                         .small()
                                                                         .color(p.text_muted),
                                                                     );
+                                                                    if !is_user {
+                                                                        let msg_key = format!(
+                                                                            "msg:{}",
+                                                                            m.id
+                                                                        );
+                                                                        let msg_copied = copied_key
+                                                                            .as_deref()
+                                                                            == Some(
+                                                                                msg_key.as_str(),
+                                                                            );
+                                                                        ui.with_layout(
+                                                                            egui::Layout::right_to_left(
+                                                                                egui::Align::Center,
+                                                                            ),
+                                                                            |ui| {
+                                                                                if aris_copy_button(
+                                                                                    ui,
+                                                                                    p,
+                                                                                    msg_copied,
+                                                                                )
+                                                                                .clicked()
+                                                                                {
+                                                                                    copy_action = Some((
+                                                                                        msg_key,
+                                                                                        m.content
+                                                                                            .clone(),
+                                                                                    ));
+                                                                                }
+                                                                            },
+                                                                        );
+                                                                    }
                                                                 });
-                                                                ui.label(galley);
+
+                                                                for (seg_idx, seg) in
+                                                                    prepared.into_iter().enumerate()
+                                                                {
+                                                                    match seg {
+                                                                        PreparedSeg::Text(
+                                                                            galley,
+                                                                        ) => {
+                                                                            ui.label(galley);
+                                                                        }
+                                                                        PreparedSeg::Code {
+                                                                            lang,
+                                                                            code,
+                                                                        } => {
+                                                                            let code_key = format!(
+                                                                                "code:{}:{}",
+                                                                                m.id, seg_idx
+                                                                            );
+                                                                            let is_copied =
+                                                                                copied_key
+                                                                                    .as_deref()
+                                                                                    == Some(
+                                                                                        code_key
+                                                                                            .as_str(),
+                                                                                    );
+                                                                            egui::Frame::none()
+                                                                                .fill(p.bg_base)
+                                                                                .stroke(Stroke::new(
+                                                                                    1.0_f32,
+                                                                                    p.border_strong,
+                                                                                ))
+                                                                                .rounding(Rounding::same(
+                                                                                    10.0,
+                                                                                ))
+                                                                                .inner_margin(
+                                                                                    egui::Margin::same(
+                                                                                        0.0,
+                                                                                    ),
+                                                                                )
+                                                                                .show(ui, |ui| {
+                                                                                    ui.set_width(
+                                                                                        inner_w,
+                                                                                    );
+                                                                                    ui.set_max_width(
+                                                                                        inner_w,
+                                                                                    );
+                                                                                    let bar_resp =
+                                                                                        egui::Frame::none()
+                                                                                            .fill(p.bg_elevated.gamma_multiply(0.75))
+                                                                                            .rounding(Rounding {
+                                                                                                nw: 10.0,
+                                                                                                ne: 10.0,
+                                                                                                sw: 0.0,
+                                                                                                se: 0.0,
+                                                                                            })
+                                                                                            .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+                                                                                            .show(ui, |ui| {
+                                                                                                ui.set_width((inner_w - 20.0).max(60.0));
+                                                                                                ui.horizontal(|ui| {
+                                                                                                    let lang_label = if lang.is_empty() {
+                                                                                                        "código"
+                                                                                                    } else {
+                                                                                                        lang.as_str()
+                                                                                                    };
+                                                                                                    ui.label(
+                                                                                                        egui::RichText::new(lang_label.to_uppercase())
+                                                                                                            .monospace()
+                                                                                                            .size(10.5)
+                                                                                                            .strong()
+                                                                                                            .color(p.text_muted),
+                                                                                                    );
+                                                                                                    ui.with_layout(
+                                                                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                                                                        |ui| {
+                                                                                                            if aris_copy_button(ui, p, is_copied).clicked() {
+                                                                                                                copy_action = Some((code_key, code.clone()));
+                                                                                                            }
+                                                                                                        },
+                                                                                                    );
+                                                                                                });
+                                                                                            })
+                                                                                            .response;
+                                                                                    ui.painter().line_segment(
+                                                                                        [
+                                                                                            egui::pos2(bar_resp.rect.min.x, bar_resp.rect.max.y),
+                                                                                            egui::pos2(bar_resp.rect.max.x, bar_resp.rect.max.y),
+                                                                                        ],
+                                                                                        Stroke::new(1.0_f32, p.border_subtle),
+                                                                                    );
+                                                                                    egui::Frame::none()
+                                                                                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                                                                        .show(ui, |ui| {
+                                                                                            ui.set_width((inner_w - 20.0).max(60.0));
+                                                                                            egui::ScrollArea::horizontal()
+                                                                                                .id_salt(format!("aris_code_{}_{}", m.id, seg_idx))
+                                                                                                .auto_shrink([false, true])
+                                                                                                .show(ui, |ui| {
+                                                                                                    ui.label(
+                                                                                                        egui::RichText::new(&code)
+                                                                                                            .monospace()
+                                                                                                            .size(12.5)
+                                                                                                            .color(p.text_primary),
+                                                                                                    );
+                                                                                                });
+                                                                                        });
+                                                                                });
+                                                                        }
+                                                                    }
+                                                                }
                                                             });
                                                         });
                                                 });
@@ -923,8 +1100,92 @@ fn show_aris_pane(
                                 });
                         },
                     );
+                    if let Some((key, text)) = copy_action {
+                        ui.ctx().copy_text(text);
+                        let is_msg = key.starts_with("msg:");
+                        app.aris_copied_key = Some(key);
+                        app.status_banner = Some(
+                            if is_msg {
+                                "Respuesta copiada al portapapeles"
+                            } else {
+                                "Código copiado al portapapeles"
+                            }
+                            .into(),
+                        );
+                    }
                 },
             );
         },
     );
+}
+
+enum ArisSegment {
+    Text(String),
+    Code { lang: String, code: String },
+}
+
+fn parse_aris_segments(content: &str) -> Vec<ArisSegment> {
+    let mut out = Vec::new();
+    let mut rest = content;
+    while let Some(start) = rest.find("```") {
+        let before = rest[..start].trim_matches('
+');
+        if !before.trim().is_empty() {
+            out.push(ArisSegment::Text(before.to_string()));
+        }
+        let after_ticks = &rest[start + 3..];
+        let (lang, body_start) = match after_ticks.find('
+') {
+            Some(nl) => (after_ticks[..nl].trim().to_string(), &after_ticks[nl + 1..]),
+            None => (String::new(), after_ticks),
+        };
+        if let Some(end) = body_start.find("```") {
+            let code = body_start[..end].trim_end_matches(&['', '
+'][..]).to_string();
+            out.push(ArisSegment::Code { lang, code });
+            rest = &body_start[end + 3..];
+        } else {
+            let code = body_start.trim_end_matches(&['', '
+'][..]).to_string();
+            out.push(ArisSegment::Code { lang, code });
+            rest = "";
+            break;
+        }
+    }
+    let tail = rest.trim_matches('
+');
+    if !tail.trim().is_empty() || out.is_empty() {
+        out.push(ArisSegment::Text(if tail.is_empty() {
+            content.to_string()
+        } else {
+            tail.to_string()
+        }));
+    }
+    out
+}
+
+fn aris_copy_button(ui: &mut egui::Ui, p: &Palette, is_copied: bool) -> egui::Response {
+    let btn_txt = if is_copied { "✓ Copiado" } else { "Copiar" };
+    let btn_col = if is_copied { p.success } else { p.text_secondary };
+    let btn_fill = if is_copied {
+        p.success.gamma_multiply(0.14)
+    } else {
+        p.bg_base
+    };
+    let btn_stroke = if is_copied {
+        p.success.gamma_multiply(0.45)
+    } else {
+        p.border_subtle
+    };
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(btn_txt)
+                .size(11.0)
+                .strong()
+                .color(btn_col),
+        )
+        .fill(btn_fill)
+        .stroke(Stroke::new(1.0_f32, btn_stroke))
+        .rounding(Rounding::same(6.0)),
+    )
 }

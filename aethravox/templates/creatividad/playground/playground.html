@@ -289,14 +289,101 @@ ${js}
     const pgBtn = document.getElementById('aris-pg-generate');
     const pgNote = document.getElementById('aris-pg-note');
 
+    let pgStreamToken = 0;
+
+    function switchPlaygroundTab(tabKey) {
+        const tab = document.querySelector(`.editor-tab[data-tab="${tabKey}"]`);
+        if (tab) {
+            document.querySelectorAll('.editor-tab').forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            Object.entries(editors).forEach(([key, el]) => {
+                if (key === tabKey) { el.hidden = false; el.classList.add('active'); }
+                else { el.hidden = true; el.classList.remove('active'); }
+            });
+        }
+    }
+
+    function streamCodeIntoEditors(data) {
+        const myToken = ++pgStreamToken;
+        const stages = [
+            { key: 'html', label: 'HTML', text: typeof data.html === 'string' ? data.html : '' },
+            { key: 'css',  label: 'CSS',  text: typeof data.css === 'string' ? data.css : '' },
+            { key: 'js',   label: 'JS',   text: typeof data.js === 'string' ? data.js : '' },
+        ].filter(s => s.text.length > 0);
+
+        editors.html.value = '';
+        editors.css.value = '';
+        editors.js.value = '';
+
+        if (!stages.length) {
+            run();
+            return Promise.resolve();
+        }
+
+        let stageIdx = 0;
+        let charIdx = 0;
+        let lastPreviewAt = 0;
+        switchPlaygroundTab(stages[0].key);
+
+        return new Promise((resolve) => {
+            function tick(now) {
+                if (myToken !== pgStreamToken) {
+                    resolve();
+                    return;
+                }
+                if (stageIdx >= stages.length) {
+                    run();
+                    try {
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                            html: editors.html.value,
+                            css: editors.css.value,
+                            js: editors.js.value,
+                        }));
+                    } catch (_) {}
+                    resolve();
+                    return;
+                }
+
+                const stage = stages[stageIdx];
+                const el = editors[stage.key];
+                const step = Math.max(8, Math.min(28, Math.ceil(stage.text.length / 95)));
+                charIdx = Math.min(stage.text.length, charIdx + step);
+                el.value = stage.text.slice(0, charIdx);
+                el.scrollTop = el.scrollHeight;
+
+                if (pgNote) {
+                    pgNote.hidden = false;
+                    pgNote.textContent = 'Aris está escribiendo ' + stage.label + ' en tiempo real…';
+                }
+
+                if (now - lastPreviewAt > 160 && stage.key !== 'js') {
+                    lastPreviewAt = now;
+                    run();
+                }
+
+                if (charIdx >= stage.text.length) {
+                    run();
+                    stageIdx++;
+                    charIdx = 0;
+                    if (stageIdx < stages.length) {
+                        switchPlaygroundTab(stages[stageIdx].key);
+                    }
+                }
+                requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+        });
+    }
+
     async function generateWithAris(promptText) {
         const clean = (promptText || '').trim();
         if (!clean || !pgBtn) return;
+        pgStreamToken++;
         pgBtn.disabled = true;
         pgBtn.textContent = 'Generando...';
         if (pgNote) {
             pgNote.hidden = false;
-            pgNote.textContent = 'Aris está escribiendo HTML, CSS y JS...';
+            pgNote.textContent = 'Aris está preparando el código…';
         }
         try {
             const res = await fetch('/api/aris/playground/generate', {
@@ -309,12 +396,9 @@ ${js}
                 flashStatus(data.message || data.error || 'Carril bloqueado para tu rol', 'error', 3500);
                 if (pgNote) pgNote.textContent = data.message || data.error || 'No se pudo generar.';
             } else {
-                if (typeof data.html === 'string') editors.html.value = data.html;
-                if (typeof data.css === 'string') editors.css.value = data.css;
-                if (typeof data.js === 'string') editors.js.value = data.js;
-                run();
-                flashStatus('Código generado por Aris (' + (data.provider || 'core') + ')', 'success', 2500);
-                if (pgNote) pgNote.textContent = (data.note || 'Código inyectado') + ' · ' + (data.provider || '') + (data.model ? ' · ' + data.model : '');
+                await streamCodeIntoEditors(data);
+                flashStatus('Código generado por Aris', 'success', 2500);
+                if (pgNote) pgNote.textContent = (data.note || 'Código inyectado') + ' · Aris';
             }
         } catch (err) {
             flashStatus('Error conectando con Aris', 'error', 3000);

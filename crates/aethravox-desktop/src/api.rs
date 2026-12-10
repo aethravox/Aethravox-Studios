@@ -4613,7 +4613,7 @@ pub fn demo_aris_chats() -> (Vec<ArisChatDto>, Vec<ArisMessageDto>) {
             role: "assistant".into(),
             content: "Hola, soy Aris. Estoy lista en el nuevo cliente nativo de Aethravox Studios."
                 .into(),
-            model: Some("aris-core".into()),
+            model: Some("Aris".into()),
             created_at: "Ahora".into(),
         }],
     )

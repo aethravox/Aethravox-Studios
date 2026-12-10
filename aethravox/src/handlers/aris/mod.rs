@@ -493,11 +493,22 @@ pub async fn api_get_messages(
     let limit = if full { 500 } else { 20 };
 
     match state.db.list_aris_messages(chat_id, limit).await {
-        Ok(msgs) => Json(serde_json::json!({
-            "ok": true,
-            "messages": msgs,
-            "partial": !full,
-        })).into_response(),
+        Ok(mut msgs) => {
+            for m in &mut msgs {
+                if m.role == "aris" || m.role == "assistant" {
+                    m.model = Some("Aris".to_string());
+                    m.provider = Some("Aris".to_string());
+                } else {
+                    m.model = None;
+                    m.provider = None;
+                }
+            }
+            Json(serde_json::json!({
+                "ok": true,
+                "messages": msgs,
+                "partial": !full,
+            })).into_response()
+        }
         Err(_) => Json(serde_json::json!({"error": "server"})).into_response(),
     }
 }
@@ -922,8 +933,8 @@ pub async fn api_send_message(
         let _ = crate::db::aris::touch_aris_chat(&pool, chat_id).await;
 
         yield Ok::<Event, Infallible>(Event::default().event("done").data(serde_json::json!({
-            "model": used_model,
-            "provider": used_provider,
+            "model": "Aris",
+            "provider": "Aris",
             "final_text": final_response,
             "mode": mode_owned,
             "thinking_enabled": think,

@@ -184,7 +184,7 @@ pub async fn chat_with_failover(
     }
 
     Err(FailoverError::AllFailed(if last_error.is_empty() {
-        "ollama caído y pool externo agotado".to_string()
+        "todos los motores de Aris están temporalmente ocupados".to_string()
     } else {
         last_error
     }))

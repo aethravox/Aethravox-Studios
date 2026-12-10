@@ -153,7 +153,7 @@ No uses fetch externos ni imports; código puro HTML/CSS/JS limpio y funcional."
     };
 
     match generate_single_completion(&state, system_prompt, &user_prompt, "playground").await {
-        Ok((raw, model, provider)) => {
+        Ok((raw, _model, _provider)) => {
             let (html, css, js, note) = parse_playground_output(&raw, prompt);
             Json(PlaygroundGenResponse {
                 ok: true,
@@ -161,8 +161,8 @@ No uses fetch externos ni imports; código puro HTML/CSS/JS limpio y funcional."
                 css,
                 js,
                 note,
-                model,
-                provider,
+                model: "Aris".to_string(),
+                provider: "Aris".to_string(),
             })
             .into_response()
         }
@@ -174,8 +174,8 @@ No uses fetch externos ni imports; código puro HTML/CSS/JS limpio y funcional."
                 css,
                 js,
                 note,
-                model: "Aris-Local-Scaffold".to_string(),
-                provider: "aethravox-core".to_string(),
+                model: "Aris".to_string(),
+                provider: "Aris".to_string(),
             })
             .into_response()
         }
@@ -303,7 +303,7 @@ pub(crate) fn fallback_playground_template(prompt: &str) -> (String, String, Str
     );
     let css = "body {\n  margin: 0;\n  min-height: 100vh;\n  display: grid;\n  place-items: center;\n  background: #06030C;\n  color: #F4F4F5;\n  font-family: system-ui, sans-serif;\n}\n.card {\n  width: min(440px, 90vw);\n  padding: 28px;\n  border-radius: 16px;\n  background: #0D0818;\n  border: 1px solid #2A2140;\n  box-shadow: 0 20px 50px rgba(0,0,0,.45);\n}\n.tag {\n  font-size: 11px;\n  letter-spacing: .12em;\n  color: #e0a308;\n  font-weight: 700;\n}\nh1 { margin: 10px 0 8px; font-size: 1.4rem; }\np { color: #b0b0c0; line-height: 1.5; }\n.counter-box { display: flex; align-items: center; gap: 12px; margin-top: 18px; }\nbutton {\n  padding: 10px 16px;\n  border: none;\n  border-radius: 10px;\n  background: #e0a308;\n  color: #06030C;\n  font-weight: 700;\n  cursor: pointer;\n}".to_string();
     let js = "let count = 0;\ndocument.getElementById('btn-action').addEventListener('click', () => {\n  count += 1;\n  document.getElementById('counter').textContent = `${count} ${count === 1 ? 'interacción' : 'interacciones'}`;\n});".to_string();
-    let note = "Plantilla base generada (configura Ollama o una API key en /admin/apis para generación libre con IA).".to_string();
+    let note = "Plantilla base generada por Aris.".to_string();
     (html, css, js, note)
 }
 
