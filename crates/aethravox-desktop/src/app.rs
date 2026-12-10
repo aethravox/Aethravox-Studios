@@ -339,6 +339,7 @@ pub struct AethravoxApp {
     pub admin_apis_prov_type: String,
     pub admin_apis_prov_url: String,
     pub admin_apis_prov_model: String,
+    pub admin_apis_cfg_local_enabled: bool,
     pub admin_apis_cfg_rot_enabled: bool,
     pub admin_apis_cfg_rot_strat: String,
     pub admin_apis_cfg_cooldown: String,
@@ -736,6 +737,7 @@ impl AethravoxApp {
             admin_apis_prov_type: "openai_compat".to_string(),
             admin_apis_prov_url: String::new(),
             admin_apis_prov_model: String::new(),
+            admin_apis_cfg_local_enabled: true,
             admin_apis_cfg_rot_enabled: true,
             admin_apis_cfg_rot_strat: "round_robin".to_string(),
             admin_apis_cfg_cooldown: "60".to_string(),
@@ -2025,6 +2027,7 @@ impl AethravoxApp {
                             k.daily_cap.map(|c| c.to_string()).unwrap_or_default()
                         });
                     }
+                    self.admin_apis_cfg_local_enabled = p.config.local_enabled;
                     self.admin_apis_cfg_rot_enabled = p.config.rotation_enabled;
                     self.admin_apis_cfg_rot_strat = p.config.rotation_strategy.clone();
                     self.admin_apis_cfg_cooldown = p.config.cooldown_minutes.to_string();

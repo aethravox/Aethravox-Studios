@@ -1313,6 +1313,13 @@ async fn aris_send_message(
             .push_str("\n\nMODO INSTANTÁNEO: Responde directo al grano sin rodeos ni relleno.");
     }
 
+    let local_enabled = crate::db::aris::aris_get_config(&state.db.pool, "local_enabled")
+        .await
+        .ok()
+        .flatten()
+        .map(|v| v.trim() != "0" && v.trim() != "false")
+        .unwrap_or(true);
+
     let ollama_url = crate::db::aris::aris_get_config(&state.db.pool, "ollama_url")
         .await
         .ok()
@@ -1323,20 +1330,22 @@ async fn aris_send_message(
     let mut used_model = String::from("Aris");
     let mut used_provider = String::from("ollama");
 
-    if let Ok(mut stream) = chat_stream_ollama_opts(
-        &ollama_url,
-        "Aris",
-        &system_prompt,
-        ollama_messages.clone(),
-        think,
-        mode,
-        thinking_level,
-    )
-    .await
-    {
-        while let Some(item) = stream.next().await {
-            if let Ok(OllamaStreamItem::Chunk(t)) = item {
-                full_response.push_str(&t);
+    if local_enabled {
+        if let Ok(mut stream) = chat_stream_ollama_opts(
+            &ollama_url,
+            "Aris",
+            &system_prompt,
+            ollama_messages.clone(),
+            think,
+            mode,
+            thinking_level,
+        )
+        .await
+        {
+            while let Some(item) = stream.next().await {
+                if let Ok(OllamaStreamItem::Chunk(t)) = item {
+                    full_response.push_str(&t);
+                }
             }
         }
     }
@@ -6069,6 +6078,14 @@ async fn build_admin_apis_payload(state: &AppState) -> AdminApisPayload {
         .flatten()
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(60);
+    let local_enabled = state
+        .db
+        .aris_get_config("local_enabled")
+        .await
+        .ok()
+        .flatten()
+        .map(|v| v.trim() != "0" && v.trim() != "false")
+        .unwrap_or(true);
     let auto_failover = state
         .db
         .aris_get_config("auto_failover")
@@ -6175,6 +6192,7 @@ async fn build_admin_apis_payload(state: &AppState) -> AdminApisPayload {
             })
             .collect(),
         config: AdminApisConfigDto {
+            local_enabled,
             rotation_enabled,
             rotation_strategy,
             cooldown_minutes,
@@ -6499,6 +6517,13 @@ async fn admin_apis_save_config(
     if !state.db.user_has_perm(&actor, "admin.apis").await {
         return json_err(StatusCode::FORBIDDEN, "No autorizado.");
     }
+    let _ = state
+        .db
+        .aris_set_config(
+            "local_enabled",
+            if req.local_enabled { "1" } else { "0" },
+        )
+        .await;
     let _ = state
         .db
         .aris_set_config(

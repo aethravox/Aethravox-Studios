@@ -1542,6 +1542,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 });
                             });
                             ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(
+                                    &mut app.admin_apis_cfg_local_enabled,
+                                    "Aris local (Ollama) activo",
+                                )
+                                .on_hover_text("Si lo desactivas, Aris usará directamente las APIs externas configuradas sin intentar Ollama local.");
                                 ui.checkbox(&mut app.admin_apis_cfg_rot_enabled, "Rotación activa");
                                 ui.checkbox(&mut app.admin_apis_cfg_failover, "Auto failover");
                                 ui.label("Estrategia:");
@@ -1599,6 +1604,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             );
                             if primary_button(ui, p, "💾 Guardar config Aris").clicked() {
                                 save_apis_cfg = Some(AdminApisConfigDto {
+                                    local_enabled: app.admin_apis_cfg_local_enabled,
                                     rotation_enabled: app.admin_apis_cfg_rot_enabled,
                                     rotation_strategy: app.admin_apis_cfg_rot_strat.clone(),
                                     cooldown_minutes: app

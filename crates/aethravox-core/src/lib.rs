@@ -1168,8 +1168,14 @@ pub struct AdminRotationLogDto {
     pub created_at: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminApisConfigDto {
+    #[serde(default = "default_true")]
+    pub local_enabled: bool,
     pub rotation_enabled: bool,
     pub rotation_strategy: String,
     pub cooldown_minutes: i64,

@@ -1,7 +1,7 @@
 use aethravox_core::{
     ChatGroupManageDto, CreateGroupRankRequest, CreateGroupRequest, UpdateGroupInfoRequest,
 };
-use egui::Rounding;
+use egui::{Rounding, Stroke};
 
 use crate::api::{
     spawn_chat_bulk_delete, spawn_chat_group_add_member, spawn_chat_group_assign_rank,
@@ -13,7 +13,11 @@ use crate::api::{
     spawn_start_dm,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{avatar_badge, badge_pill, card_frame, contrast_fg, elevated_frame, parse_hex_color, primary_button, Palette};
+use crate::theme::{
+    avatar_badge, badge_pill, contrast_fg, danger_button, draw_nav_icon, elevated_frame,
+    paint_ambient_glow, parse_hex_color, primary_button, secondary_button, segmented_tab,
+    NavIcon, Palette,
+};
 
 enum GroupAction {
     FetchManage(i64),
@@ -128,64 +132,112 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     let mobile = app.is_mobile_layout(&ctx);
+    let avail = ui.available_size();
+    let shell_w = avail.x.max(280.0);
+    let shell_h = avail.y.max(260.0);
 
-    if mobile {
-        if !app.mobile_detail_open {
-            show_conv_list(
-                app,
-                ui,
-                p,
-                ui.available_width(),
-                &mut clicked_conv,
-                &mut start_dm,
-                &mut create_group,
-            );
-        } else {
-            show_chat_pane(
-                app,
-                ui,
-                p,
-                true,
-                &mut send_requested,
-                &mut edit_msg,
-                &mut delete_msg,
-                &mut info_msg,
-                &mut bulk_delete_ids,
-                &mut group_action,
-                &mut media_action,
-                &mut view_profile_user,
-                &mut open_media_url,
-            );
-        }
-    } else {
-        ui.horizontal(|ui| {
-            show_conv_list(
-                app,
-                ui,
-                p,
-                250.0,
-                &mut clicked_conv,
-                &mut start_dm,
-                &mut create_group,
-            );
-            ui.add_space(8.0);
-            show_chat_pane(
-                app,
-                ui,
-                p,
-                false,
-                &mut send_requested,
-                &mut edit_msg,
-                &mut delete_msg,
-                &mut info_msg,
-                &mut bulk_delete_ids,
-                &mut group_action,
-                &mut media_action,
-                &mut view_profile_user,
-                &mut open_media_url,
-            );
+    egui::Frame::none()
+        .fill(p.bg_surface)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+        .rounding(Rounding::same(14.0))
+        .inner_margin(egui::Margin::same(0.0))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(shell_w, shell_h));
+            ui.set_max_width(shell_w);
+            ui.set_max_height(shell_h);
+
+            if mobile {
+                if !app.mobile_detail_open {
+                    show_conv_list(
+                        app,
+                        ui,
+                        p,
+                        shell_w,
+                        shell_h,
+                        true,
+                        &mut clicked_conv,
+                        &mut start_dm,
+                        &mut create_group,
+                    );
+                } else {
+                    show_chat_pane(
+                        app,
+                        ui,
+                        p,
+                        shell_w,
+                        shell_h,
+                        true,
+                        &mut send_requested,
+                        &mut edit_msg,
+                        &mut delete_msg,
+                        &mut info_msg,
+                        &mut bulk_delete_ids,
+                        &mut group_action,
+                        &mut media_action,
+                        &mut view_profile_user,
+                        &mut open_media_url,
+                    );
+                }
+            } else {
+                let left_w = (shell_w * 0.29).clamp(245.0, 300.0);
+                let right_w = (shell_w - left_w).max(260.0);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.horizontal(|ui| {
+                    let rail_resp = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(left_w, shell_h),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                show_conv_list(
+                                    app,
+                                    ui,
+                                    p,
+                                    left_w,
+                                    shell_h,
+                                    false,
+                                    &mut clicked_conv,
+                                    &mut start_dm,
+                                    &mut create_group,
+                                );
+                            },
+                        )
+                        .response;
+
+                    let div_x = rail_resp.rect.max.x;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(div_x, rail_resp.rect.min.y),
+                            egui::pos2(div_x, rail_resp.rect.max.y),
+                        ],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
+
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right_w, shell_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            show_chat_pane(
+                                app,
+                                ui,
+                                p,
+                                right_w,
+                                shell_h,
+                                false,
+                                &mut send_requested,
+                                &mut edit_msg,
+                                &mut delete_msg,
+                                &mut info_msg,
+                                &mut bulk_delete_ids,
+                                &mut group_action,
+                                &mut media_action,
+                                &mut view_profile_user,
+                                &mut open_media_url,
+                            );
+                        },
+                    );
+                });
+            }
         });
-    }
 
     if let Some(url) = open_media_url {
         ctx.open_url(egui::OpenUrl::new_tab(url));
@@ -506,6 +558,13 @@ fn resolve_media_url(server_url: &str, raw_url: &str) -> String {
     }
 }
 
+fn is_media_message(content: &str) -> bool {
+    content.starts_with("[IMG]")
+        || content.starts_with("[IMAGE]")
+        || content.starts_with("[VOICE]")
+        || content.starts_with("[FILE]")
+}
+
 fn render_message_content(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -517,29 +576,39 @@ fn render_message_content(
         .strip_prefix("[IMG]")
         .or_else(|| content.strip_prefix("[IMAGE]"))
     {
-        elevated_frame(p).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("📷 Imagen adjunta").strong().small());
-                if ui.small_button("Abrir imagen ↗").clicked() {
-                    *open_media_url = Some(resolve_media_url(server_url, url));
-                }
+        egui::Frame::none()
+            .fill(p.bg_base)
+            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Imagen adjunta").strong().small());
+                    if secondary_button(ui, p, "Abrir ↗").clicked() {
+                        *open_media_url = Some(resolve_media_url(server_url, url));
+                    }
+                });
             });
-        });
     } else if let Some(rest) = content.strip_prefix("[VOICE]") {
         let (url, dur) = rest.rsplit_once(':').unwrap_or((rest, ""));
-        elevated_frame(p).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let lbl = if dur.trim().is_empty() {
-                    "🎙 Nota de voz".to_string()
-                } else {
-                    format!("🎙 Nota de voz ({}s)", dur.trim())
-                };
-                ui.label(egui::RichText::new(lbl).strong().small());
-                if ui.small_button("Escuchar ↗").clicked() {
-                    *open_media_url = Some(resolve_media_url(server_url, url));
-                }
+        egui::Frame::none()
+            .fill(p.bg_base)
+            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let lbl = if dur.trim().is_empty() {
+                        "Nota de voz".to_string()
+                    } else {
+                        format!("Nota de voz ({}s)", dur.trim())
+                    };
+                    ui.label(egui::RichText::new(lbl).strong().small());
+                    if secondary_button(ui, p, "Escuchar ↗").clicked() {
+                        *open_media_url = Some(resolve_media_url(server_url, url));
+                    }
+                });
             });
-        });
     } else if let Some(rest) = content.strip_prefix("[FILE]") {
         let parts: Vec<&str> = rest.splitn(4, ':').collect();
         let url = parts.first().copied().unwrap_or(rest);
@@ -559,190 +628,295 @@ fn render_message_content(
                 }
             })
             .unwrap_or_default();
-        elevated_frame(p).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(format!("📎 {name}{size_label}")).strong().small());
-                if ui.small_button("Descargar ↗").clicked() {
-                    *open_media_url = Some(resolve_media_url(server_url, url));
-                }
+        egui::Frame::none()
+            .fill(p.bg_base)
+            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("{name}{size_label}")).strong().small());
+                    if secondary_button(ui, p, "Descargar ↗").clicked() {
+                        *open_media_url = Some(resolve_media_url(server_url, url));
+                    }
+                });
             });
-        });
     } else {
         ui.label(content);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_conv_list(
     app: &mut AethravoxApp,
     ui: &mut egui::Ui,
     p: &Palette,
     width: f32,
+    height: f32,
+    mobile: bool,
     clicked_conv: &mut Option<i64>,
     start_dm: &mut Option<String>,
     create_group: &mut Option<CreateGroupRequest>,
 ) {
-    card_frame(p).show(ui, |ui| {
-        ui.set_width(width);
-        ui.set_min_height(ui.available_height());
-        ui.horizontal(|ui| {
-            ui.heading("Chats");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let toggle_lbl = if app.chat_new_panel { "✕" } else { "+ Nuevo" };
-                if ui.button(toggle_lbl).clicked() {
-                    app.chat_new_panel = !app.chat_new_panel;
-                }
-            });
-        });
+    let rounding = if mobile {
+        Rounding::same(14.0)
+    } else {
+        Rounding {
+            nw: 14.0,
+            ne: 0.0,
+            sw: 14.0,
+            se: 0.0,
+        }
+    };
 
-        if app.chat_new_panel {
-            elevated_frame(p).show(ui, |ui| {
-                ui.label(egui::RichText::new("Nuevo DM").strong().small());
-                ui.horizontal(|ui| {
+    egui::Frame::none()
+        .fill(p.bg_base)
+        .rounding(rounding)
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2((width - 28.0).max(160.0), (height - 28.0).max(180.0)));
+            ui.set_max_width((width - 28.0).max(160.0));
+            ui.set_max_height((height - 28.0).max(180.0));
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+
+            ui.horizontal(|ui| {
+                let (ico_r, _) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    ico_r,
+                    Rounding::same(7.0),
+                    p.accent_primary.gamma_multiply(0.14),
+                );
+                draw_nav_icon(ui.painter(), ico_r.shrink(5.0), NavIcon::Chat, p.accent_primary);
+                ui.label(egui::RichText::new("Mensajes").heading().strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let toggle_lbl = if app.chat_new_panel { "Cerrar" } else { "+ Nuevo" };
+                    let clicked = if app.chat_new_panel {
+                        ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(toggle_lbl)
+                                    .small()
+                                    .color(p.text_primary),
+                            )
+                            .fill(p.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, p.border_strong))
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 28.0)),
+                        )
+                        .clicked()
+                    } else {
+                        ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(toggle_lbl)
+                                    .small()
+                                    .strong()
+                                    .color(contrast_fg(p.accent_primary)),
+                            )
+                            .fill(p.accent_primary)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 28.0)),
+                        )
+                        .clicked()
+                    };
+                    if clicked {
+                        app.chat_new_panel = !app.chat_new_panel;
+                    }
+                });
+            });
+
+            if app.chat_new_panel {
+                elevated_frame(p).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    ui.label(egui::RichText::new("Mensaje directo").strong().small());
+                    ui.horizontal(|ui| {
+                        let dm_w = (ui.available_width() - 68.0).max(90.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.chat_dm_username)
+                                .margin(egui::Margin::symmetric(8.0, 6.0))
+                                .desired_width(dm_w)
+                                .hint_text("@usuario"),
+                        );
+                        if secondary_button(ui, p, "Abrir").clicked()
+                            && !app.chat_dm_username.trim().is_empty()
+                        {
+                            *start_dm = Some(app.chat_dm_username.trim().to_string());
+                            app.chat_dm_username.clear();
+                            app.chat_new_panel = false;
+                        }
+                    });
+                    ui.separator();
+                    ui.label(egui::RichText::new("Nuevo grupo").strong().small());
                     ui.add(
-                        egui::TextEdit::singleline(&mut app.chat_dm_username)
-                            .desired_width((ui.available_width() - 75.0).max(100.0))
-                            .hint_text("@usuario"),
+                        egui::TextEdit::singleline(&mut app.chat_group_name)
+                            .margin(egui::Margin::symmetric(8.0, 6.0))
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Nombre del grupo"),
                     );
-                    if ui.button("Abrir").clicked() && !app.chat_dm_username.trim().is_empty() {
-                        *start_dm = Some(app.chat_dm_username.trim().to_string());
-                        app.chat_dm_username.clear();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.chat_group_desc)
+                            .margin(egui::Margin::symmetric(8.0, 6.0))
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Descripción (opcional)"),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.chat_group_members)
+                            .margin(egui::Margin::symmetric(8.0, 6.0))
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Miembros: user1, user2"),
+                    );
+                    if primary_button(ui, p, "Crear grupo").clicked()
+                        && !app.chat_group_name.trim().is_empty()
+                    {
+                        let members = app
+                            .chat_group_members
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        *create_group = Some(CreateGroupRequest {
+                            name: app.chat_group_name.trim().to_string(),
+                            description: Some(app.chat_group_desc.trim().to_string()),
+                            members,
+                        });
+                        app.chat_group_name.clear();
+                        app.chat_group_desc.clear();
+                        app.chat_group_members.clear();
                         app.chat_new_panel = false;
                     }
                 });
-                ui.separator();
-                ui.label(egui::RichText::new("Nuevo Grupo").strong().small());
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.chat_group_name)
-                        .hint_text("Nombre del grupo"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.chat_group_desc)
-                        .hint_text("Descripción (opcional)"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.chat_group_members)
-                        .hint_text("Miembros: user1, user2"),
-                );
-                if primary_button(ui, p, "Crear grupo").clicked()
-                    && !app.chat_group_name.trim().is_empty()
-                {
-                    let members = app
-                        .chat_group_members
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    *create_group = Some(CreateGroupRequest {
-                        name: app.chat_group_name.trim().to_string(),
-                        description: Some(app.chat_group_desc.trim().to_string()),
-                        members,
-                    });
-                    app.chat_group_name.clear();
-                    app.chat_group_desc.clear();
-                    app.chat_group_members.clear();
-                    app.chat_new_panel = false;
-                }
-            });
-            ui.add_space(6.0);
-        }
-
-        ui.separator();
-
-        if app.conversations.is_empty() {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("No tienes conversaciones todavía.")
-                    .small()
-                    .color(p.text_muted),
-            );
-        }
-
-        egui::ScrollArea::vertical().id_salt("chat_convs").show(ui, |ui| {
-            for c in &app.conversations {
-                let active = c.id == app.active_conv_id;
-                let frame = egui::Frame::none()
-                    .fill(if active {
-                        p.bg_elevated
-                    } else {
-                        p.bg_base
-                    })
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        if active { p.accent_primary } else { p.border_subtle },
-                    ))
-                    .rounding(Rounding::same(10.0))
-                    .inner_margin(egui::Margin::same(10.0));
-                let frame_resp = frame.show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let av_c = if c.is_group {
-                            p.accent_secondary
-                        } else {
-                            p.accent_primary
-                        };
-                        avatar_badge(ui, &c.title, av_c, 34.0, p);
-                        ui.add_space(2.0);
-                        ui.vertical(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if c.unread_count > 0 {
-                                        badge_pill(
-                                            ui,
-                                            &c.unread_count.to_string(),
-                                            p.accent_primary,
-                                            contrast_fg(p.accent_primary),
-                                        );
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(&c.title)
-                                                        .strong()
-                                                        .color(p.text_primary),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&c.last_message)
-                                        .small()
-                                        .color(p.text_muted),
-                                )
-                                .truncate(),
-                            );
-                        });
-                    });
-                });
-                let resp = frame_resp.response.interact(egui::Sense::click());
-                if active {
-                    let r = resp.rect;
-                    let bar = egui::Rect::from_min_size(
-                        egui::pos2(r.min.x + 2.0, r.min.y + 8.0),
-                        egui::vec2(3.0, (r.height() - 16.0).max(8.0)),
-                    );
-                    ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
-                } else if resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    ui.painter().rect_stroke(
-                        resp.rect,
-                        Rounding::same(10.0),
-                        egui::Stroke::new(1.0_f32, p.border_strong),
-                    );
-                }
-                if resp.clicked() {
-                    *clicked_conv = Some(c.id);
-                }
-                ui.add_space(6.0);
             }
+
+            let sep_y = ui.cursor().min.y;
+            let sep_x0 = ui.cursor().min.x;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(sep_x0, sep_y),
+                    egui::pos2(sep_x0 + ui.available_width(), sep_y),
+                ],
+                Stroke::new(1.0_f32, p.border_subtle),
+            );
+            ui.add_space(4.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("chat_convs")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if app.conversations.is_empty() {
+                        ui.add_space(16.0);
+                        egui::Frame::none()
+                            .fill(p.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::same(12.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "No tienes conversaciones todavía. Pulsa \"+ Nuevo\" para abrir un chat o grupo.",
+                                    )
+                                    .small()
+                                    .color(p.text_muted),
+                                );
+                            });
+                        return;
+                    }
+
+                    for c in &app.conversations {
+                        let active = c.id == app.active_conv_id;
+                        let frame_resp = egui::Frame::none()
+                            .fill(if active { p.bg_surface } else { p.bg_base })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if active {
+                                    p.accent_primary.gamma_multiply(0.75)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                },
+                            ))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 9.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let av_c = if c.is_group {
+                                        p.accent_secondary
+                                    } else {
+                                        p.accent_primary
+                                    };
+                                    avatar_badge(ui, &c.title, av_c, 36.0, p);
+                                    ui.add_space(4.0);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if c.unread_count > 0 {
+                                                    badge_pill(
+                                                        ui,
+                                                        &c.unread_count.to_string(),
+                                                        p.accent_primary,
+                                                        contrast_fg(p.accent_primary),
+                                                    );
+                                                }
+                                                ui.with_layout(
+                                                    egui::Layout::left_to_right(egui::Align::Center),
+                                                    |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                egui::RichText::new(&c.title)
+                                                                    .strong()
+                                                                    .color(p.text_primary),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                    },
+                                                );
+                                            },
+                                        );
+                                        let preview = if c.last_message.trim().is_empty() {
+                                            if c.is_group {
+                                                "Grupo creado"
+                                            } else {
+                                                "Sin mensajes aún"
+                                            }
+                                        } else {
+                                            c.last_message.as_str()
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(preview)
+                                                    .small()
+                                                    .color(p.text_muted),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                });
+                            });
+
+                        let resp = frame_resp.response.interact(egui::Sense::click());
+                        if active {
+                            let r = resp.rect;
+                            let bar = egui::Rect::from_min_size(
+                                egui::pos2(r.min.x + 2.0, r.min.y + 8.0),
+                                egui::vec2(3.0, (r.height() - 16.0).max(8.0)),
+                            );
+                            ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
+                        } else if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            ui.painter().rect_stroke(
+                                resp.rect,
+                                Rounding::same(10.0),
+                                Stroke::new(1.0_f32, p.border_subtle),
+                            );
+                        }
+                        if resp.clicked() {
+                            *clicked_conv = Some(c.id);
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
         });
-    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -750,6 +924,8 @@ fn show_chat_pane(
     app: &mut AethravoxApp,
     ui: &mut egui::Ui,
     p: &Palette,
+    width: f32,
+    height: f32,
     show_back: bool,
     send_requested: &mut bool,
     edit_msg: &mut Option<(i64, String)>,
@@ -761,349 +937,686 @@ fn show_chat_pane(
     view_profile_user: &mut Option<String>,
     open_media_url: &mut Option<String>,
 ) {
-    card_frame(p).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(ui.available_height());
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::LEFT),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, height));
+            ui.set_max_width(width);
+            ui.set_max_height(height);
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
 
-        let active_conv = app
-            .conversations
-            .iter()
-            .find(|c| c.id == app.active_conv_id)
-            .cloned();
-        let active_title = active_conv
-            .as_ref()
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| "Conversación".to_string());
-        let is_group = active_conv.as_ref().map(|c| c.is_group).unwrap_or(false);
-
-        ui.horizontal_wrapped(|ui| {
-            if show_back && ui.button("← Chats").clicked() {
-                app.mobile_detail_open = false;
-            }
-            avatar_badge(
-                ui,
-                &active_title,
-                if is_group { p.accent_secondary } else { p.accent_primary },
-                30.0,
-                p,
-            );
-            ui.heading(&active_title);
-            if is_group {
-                badge_pill(
-                    ui,
-                    "Grupo",
-                    p.accent_secondary.gamma_multiply(0.14),
-                    p.accent_secondary,
-                );
-            }
-            if app.active_conv_id != 0 && !(is_group && app.chat_group_panel) {
-                if ui
-                    .selectable_label(app.chat_select_mode, "☑ Seleccionar")
-                    .clicked()
-                {
-                    app.chat_select_mode = !app.chat_select_mode;
-                    if !app.chat_select_mode {
-                        app.chat_selected_ids.clear();
-                    }
-                }
-                if app.chat_select_mode && !app.chat_selected_ids.is_empty() {
-                    if ui
-                        .button(
-                            egui::RichText::new(format!(
-                                "🗑 Borrar ({})",
-                                app.chat_selected_ids.len()
-                            ))
-                            .color(p.danger),
+            if app.active_conv_id == 0 {
+                ui.add_space((height * 0.24).max(32.0));
+                ui.vertical_centered(|ui| {
+                    let (hero_r, _) =
+                        ui.allocate_exact_size(egui::vec2(58.0, 58.0), egui::Sense::hover());
+                    paint_ambient_glow(ui.painter(), hero_r.center(), 36.0, p.accent_primary);
+                    ui.painter()
+                        .rect_filled(hero_r, Rounding::same(15.0), p.bg_elevated);
+                    ui.painter().rect_stroke(
+                        hero_r,
+                        Rounding::same(15.0),
+                        Stroke::new(1.2_f32, p.accent_primary.gamma_multiply(0.5)),
+                    );
+                    draw_nav_icon(
+                        ui.painter(),
+                        hero_r.shrink(12.0),
+                        NavIcon::Chat,
+                        p.accent_primary,
+                    );
+                    ui.add_space(14.0);
+                    ui.label(
+                        egui::RichText::new("Selecciona una conversación")
+                            .heading()
+                            .strong(),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Elige un chat directo o grupo a la izquierda, o inicia uno nuevo.",
                         )
-                        .clicked()
-                    {
-                        *bulk_delete_ids = Some(app.chat_selected_ids.clone());
+                        .color(p.text_secondary),
+                    );
+                    ui.add_space(14.0);
+                    if primary_button(ui, p, "+ Nueva conversación").clicked() {
+                        app.chat_new_panel = true;
+                        if show_back {
+                            app.mobile_detail_open = false;
+                        }
                     }
-                    if ui.button("Cancelar").clicked() {
-                        app.chat_select_mode = false;
-                        app.chat_selected_ids.clear();
-                    }
-                }
+                });
+                return;
             }
-            if is_group {
-                let grp_lbl = if app.chat_group_panel {
-                    "✕ Cerrar gestión"
-                } else {
-                    "⚙ Grupo"
-                };
-                if ui.selectable_label(app.chat_group_panel, grp_lbl).clicked() {
-                    app.chat_group_panel = !app.chat_group_panel;
-                    if app.chat_group_panel {
-                        *group_action = Some(GroupAction::FetchManage(app.active_conv_id));
-                    }
-                }
-            }
-        });
-        ui.separator();
 
-        if let Some(err) = &app.chat_error {
-            ui.label(egui::RichText::new(err).small().color(p.danger));
-        }
+            let active_conv = app
+                .conversations
+                .iter()
+                .find(|c| c.id == app.active_conv_id)
+                .cloned();
+            let active_title = active_conv
+                .as_ref()
+                .map(|c| c.title.clone())
+                .unwrap_or_else(|| "Conversación".to_string());
+            let is_group = active_conv.as_ref().map(|c| c.is_group).unwrap_or(false);
 
-        if is_group && app.chat_group_panel {
-            show_group_manage_panel(
-                app,
-                ui,
-                p,
-                group_action,
-                media_action,
-                view_profile_user,
-                open_media_url,
-            );
-            return;
-        }
-
-        let msgs: Vec<_> = app
-            .chat_messages
-            .iter()
-            .filter(|m| m.conversation_id == app.active_conv_id)
-            .cloned()
-            .collect();
-
-        let footer_reserve = if app.chat_attach_open { 156.0 } else { 56.0 };
-        let msg_height = (ui.available_height() - footer_reserve).max(140.0);
-        egui::ScrollArea::vertical()
-            .id_salt("chat_msgs")
-            .max_height(msg_height)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for m in msgs {
-                    let is_selected = app.chat_selected_ids.contains(&m.id);
-                    let bg = if is_selected {
-                        p.danger.gamma_multiply(0.14)
-                    } else if m.is_mine {
-                        p.accent_primary.gamma_multiply(0.12)
-                    } else {
-                        p.bg_elevated
-                    };
-                    let border = if is_selected {
-                        p.danger
-                    } else if m.is_mine {
-                        p.accent_primary.gamma_multiply(0.32)
-                    } else {
-                        p.border_subtle
-                    };
-                    let bubble_round = Rounding {
-                        nw: 14.0,
-                        ne: 14.0,
-                        sw: if m.is_mine { 14.0 } else { 4.0 },
-                        se: if m.is_mine { 4.0 } else { 14.0 },
-                    };
-                    egui::Frame::none()
-                        .fill(bg)
-                        .stroke(egui::Stroke::new(1.0_f32, border))
-                        .rounding(bubble_round)
-                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                        .show(ui, |ui| {
+            // 1) Top bar
+            let hdr_resp = egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width((width - 40.0).max(120.0));
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if show_back && secondary_button(ui, p, "← Chats").clicked() {
+                            app.mobile_detail_open = false;
+                        }
+                        avatar_badge(
+                            ui,
+                            &active_title,
+                            if is_group {
+                                p.accent_secondary
+                            } else {
+                                p.accent_primary
+                            },
+                            34.0,
+                            p,
+                        );
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
                             ui.horizontal(|ui| {
-                                if app.chat_select_mode {
-                                    let mut checked = is_selected;
-                                    if ui.checkbox(&mut checked, "").changed() {
-                                        if checked {
-                                            if !app.chat_selected_ids.contains(&m.id) {
-                                                app.chat_selected_ids.push(m.id);
-                                            }
-                                        } else {
-                                            app.chat_selected_ids.retain(|id| *id != m.id);
-                                        }
+                                ui.label(egui::RichText::new(&active_title).strong().size(15.5));
+                                if is_group {
+                                    badge_pill(
+                                        ui,
+                                        "Grupo",
+                                        p.accent_secondary.gamma_multiply(0.16),
+                                        p.accent_secondary,
+                                    );
+                                }
+                            });
+                            ui.label(
+                                egui::RichText::new(if is_group {
+                                    "Chat grupal"
+                                } else {
+                                    "Mensaje directo"
+                                })
+                                .small()
+                                .color(p.text_muted),
+                            );
+                        });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if is_group {
+                                let grp_lbl = if app.chat_group_panel {
+                                    "Volver al chat"
+                                } else {
+                                    "Gestión"
+                                };
+                                let clicked = if app.chat_group_panel {
+                                    primary_button(ui, p, grp_lbl).clicked()
+                                } else {
+                                    secondary_button(ui, p, grp_lbl).clicked()
+                                };
+                                if clicked {
+                                    app.chat_group_panel = !app.chat_group_panel;
+                                    if app.chat_group_panel {
+                                        *group_action =
+                                            Some(GroupAction::FetchManage(app.active_conv_id));
                                     }
                                 }
-                                ui.label(
-                                    egui::RichText::new(&m.sender)
-                                        .strong()
-                                        .small()
-                                        .color(if m.is_mine {
-                                            p.accent_primary
-                                        } else {
-                                            p.accent_secondary
-                                        }),
-                                );
-                                ui.label(
-                                    egui::RichText::new(&m.created_at)
-                                        .small()
-                                        .color(p.text_muted),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .small_button("ℹ")
-                                            .on_hover_text("Info del mensaje")
-                                            .clicked()
-                                        {
-                                            *info_msg = Some(m.id);
-                                        }
-                                        if m.is_mine && m.content != "🚫 Mensaje eliminado" {
-                                            if ui
-                                                .small_button(
-                                                    egui::RichText::new("🗑").color(p.danger),
-                                                )
-                                                .on_hover_text("Eliminar mensaje")
-                                                .clicked()
-                                            {
-                                                *delete_msg = Some(m.id);
-                                                if app.chat_editing_id == Some(m.id) {
-                                                    app.chat_editing_id = None;
-                                                    app.chat_edit_draft.clear();
-                                                }
-                                            }
-                                            if ui
-                                                .small_button("✏")
-                                                .on_hover_text("Editar mensaje")
-                                                .clicked()
-                                            {
-                                                app.chat_editing_id = Some(m.id);
-                                                app.chat_edit_draft = m.content.clone();
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-
-                            if app.chat_editing_id == Some(m.id) {
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut app.chat_edit_draft)
-                                            .desired_width((ui.available_width() - 150.0).max(120.0)),
-                                    );
-                                    if primary_button(ui, p, "Guardar").clicked()
-                                        && !app.chat_edit_draft.trim().is_empty()
+                            }
+                            if !(is_group && app.chat_group_panel) {
+                                if app.chat_select_mode && !app.chat_selected_ids.is_empty() {
+                                    if danger_button(
+                                        ui,
+                                        p,
+                                        &format!("Borrar ({})", app.chat_selected_ids.len()),
+                                    )
+                                    .clicked()
                                     {
-                                        *edit_msg =
-                                            Some((m.id, app.chat_edit_draft.trim().to_string()));
-                                        app.chat_editing_id = None;
-                                        app.chat_edit_draft.clear();
+                                        *bulk_delete_ids = Some(app.chat_selected_ids.clone());
                                     }
-                                    if ui.button("Cancelar").clicked() {
-                                        app.chat_editing_id = None;
-                                        app.chat_edit_draft.clear();
+                                }
+                                let sel_lbl = if app.chat_select_mode {
+                                    "Cancelar"
+                                } else {
+                                    "Seleccionar"
+                                };
+                                if secondary_button(ui, p, sel_lbl).clicked() {
+                                    app.chat_select_mode = !app.chat_select_mode;
+                                    if !app.chat_select_mode {
+                                        app.chat_selected_ids.clear();
                                     }
-                                });
-                            } else {
-                                render_message_content(
-                                    ui,
-                                    p,
-                                    &app.server_url,
-                                    &m.content,
-                                    open_media_url,
-                                );
+                                }
                             }
                         });
-                    ui.add_space(6.0);
-                }
-            });
+                    });
+                })
+                .response;
 
-        if app.chat_attach_open && app.active_conv_id != 0 {
-            ui.add_space(4.0);
-            elevated_frame(p).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .selectable_label(app.chat_attach_is_image, "🖼 Imagen (máx 5 MB)")
-                        .clicked()
-                    {
-                        app.chat_attach_is_image = true;
-                    }
-                    if ui
-                        .selectable_label(!app.chat_attach_is_image, "📄 Archivo (máx 20 MB)")
-                        .clicked()
-                    {
-                        app.chat_attach_is_image = false;
-                    }
-                    if let Some(name) = app.chat_attach_dropped_name.clone() {
-                        badge_pill(
+            ui.painter().line_segment(
+                [
+                    egui::pos2(hdr_resp.rect.min.x, hdr_resp.rect.max.y),
+                    egui::pos2(hdr_resp.rect.max.x, hdr_resp.rect.max.y),
+                ],
+                Stroke::new(1.0_f32, p.border_subtle),
+            );
+
+            if let Some(err) = &app.chat_error {
+                egui::Frame::none()
+                    .fill(p.danger.gamma_multiply(0.12))
+                    .inner_margin(egui::Margin::symmetric(20.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width((width - 40.0).max(120.0));
+                        ui.label(egui::RichText::new(err).small().color(p.danger));
+                    });
+            }
+
+            if is_group && app.chat_group_panel {
+                egui::Frame::none()
+                    .inner_margin(egui::Margin::symmetric(20.0, 14.0))
+                    .show(ui, |ui| {
+                        show_group_manage_panel(
+                            app,
                             ui,
-                            &format!("Listo: {name}"),
-                            p.accent_secondary.gamma_multiply(0.20),
-                            p.accent_secondary,
+                            p,
+                            group_action,
+                            media_action,
+                            view_profile_user,
+                            open_media_url,
                         );
-                        if ui.small_button("✕").clicked() {
-                            app.chat_attach_dropped_name = None;
-                            app.chat_attach_dropped_bytes = None;
-                        }
-                    }
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.chat_attach_path)
-                            .desired_width((ui.available_width() - 150.0).max(140.0))
-                            .hint_text("Ruta local o arrastra archivo aquí…"),
-                    );
-                    #[cfg(target_arch = "wasm32")]
-                    ui.label(
-                        egui::RichText::new("Arrastra un archivo a esta ventana para adjuntarlo.")
-                            .small()
-                            .color(p.text_muted),
-                    );
-                    let send_lbl = if app.chat_attach_busy {
-                        "Subiendo…"
-                    } else {
-                        "Enviar adjunto"
-                    };
-                    if primary_button(ui, p, send_lbl).clicked() && !app.chat_attach_busy {
-                        if let Some(bytes) = app.chat_attach_dropped_bytes.take() {
-                            let name = app.chat_attach_dropped_name.take().unwrap_or_else(|| {
-                                if app.chat_attach_is_image {
-                                    "imagen.png".to_string()
-                                } else {
-                                    "archivo.bin".to_string()
-                                }
-                            });
-                            *media_action = Some(ChatMediaAction::UploadBytes {
-                                conv_id: app.active_conv_id,
-                                is_image: app.chat_attach_is_image,
-                                filename: name,
-                                bytes,
-                            });
-                        } else {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if !app.chat_attach_path.trim().is_empty() {
-                                *media_action = Some(ChatMediaAction::UploadPath {
-                                    conv_id: app.active_conv_id,
-                                    is_image: app.chat_attach_is_image,
-                                    path: app.chat_attach_path.trim().to_string(),
+                    });
+                return;
+            }
+
+            let msgs: Vec<_> = app
+                .chat_messages
+                .iter()
+                .filter(|m| m.conversation_id == app.active_conv_id)
+                .cloned()
+                .collect();
+
+            // 2) Bottom-up workspace: composer pinned at bottom, messages scroll above
+            let body_h = ui.available_height().max(120.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, body_h),
+                egui::Layout::bottom_up(egui::Align::LEFT),
+                |ui| {
+                    ui.set_min_size(egui::vec2(width, body_h));
+                    ui.set_max_width(width);
+                    ui.set_max_height(body_h);
+
+                    // Composer dock (drawn FIRST at bottom)
+                    let comp_resp = egui::Frame::none()
+                        .fill(p.bg_base)
+                        .rounding(Rounding {
+                            nw: 0.0,
+                            ne: 0.0,
+                            sw: if show_back { 14.0 } else { 0.0 },
+                            se: 14.0,
+                        })
+                        .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+                        .show(ui, |ui| {
+                            ui.set_width((width - 40.0).max(120.0));
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+
+                            if app.chat_attach_open {
+                                elevated_frame(p).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal_wrapped(|ui| {
+                                        if segmented_tab(
+                                            ui,
+                                            p,
+                                            app.chat_attach_is_image,
+                                            "Imagen (máx 5 MB)",
+                                        )
+                                        .clicked()
+                                        {
+                                            app.chat_attach_is_image = true;
+                                        }
+                                        if segmented_tab(
+                                            ui,
+                                            p,
+                                            !app.chat_attach_is_image,
+                                            "Archivo (máx 20 MB)",
+                                        )
+                                        .clicked()
+                                        {
+                                            app.chat_attach_is_image = false;
+                                        }
+                                        if let Some(name) = app.chat_attach_dropped_name.clone() {
+                                            badge_pill(
+                                                ui,
+                                                &format!("Listo: {name}"),
+                                                p.accent_secondary.gamma_multiply(0.20),
+                                                p.accent_secondary,
+                                            );
+                                            if ui.small_button("×").clicked() {
+                                                app.chat_attach_dropped_name = None;
+                                                app.chat_attach_dropped_bytes = None;
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut app.chat_attach_path)
+                                                .margin(egui::Margin::symmetric(10.0, 7.0))
+                                                .desired_width((ui.available_width() - 155.0).max(130.0))
+                                                .hint_text("Ruta local o arrastra archivo aquí…"),
+                                        );
+                                        #[cfg(target_arch = "wasm32")]
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "Arrastra un archivo a esta ventana para adjuntarlo.",
+                                            )
+                                            .small()
+                                            .color(p.text_muted),
+                                        );
+                                        let send_lbl = if app.chat_attach_busy {
+                                            "Subiendo…"
+                                        } else {
+                                            "Enviar adjunto"
+                                        };
+                                        if primary_button(ui, p, send_lbl).clicked()
+                                            && !app.chat_attach_busy
+                                        {
+                                            if let Some(bytes) =
+                                                app.chat_attach_dropped_bytes.take()
+                                            {
+                                                let name = app
+                                                    .chat_attach_dropped_name
+                                                    .take()
+                                                    .unwrap_or_else(|| {
+                                                        if app.chat_attach_is_image {
+                                                            "imagen.png".to_string()
+                                                        } else {
+                                                            "archivo.bin".to_string()
+                                                        }
+                                                    });
+                                                *media_action = Some(ChatMediaAction::UploadBytes {
+                                                    conv_id: app.active_conv_id,
+                                                    is_image: app.chat_attach_is_image,
+                                                    filename: name,
+                                                    bytes,
+                                                });
+                                            } else {
+                                                #[cfg(not(target_arch = "wasm32"))]
+                                                if !app.chat_attach_path.trim().is_empty() {
+                                                    *media_action =
+                                                        Some(ChatMediaAction::UploadPath {
+                                                            conv_id: app.active_conv_id,
+                                                            is_image: app.chat_attach_is_image,
+                                                            path: app
+                                                                .chat_attach_path
+                                                                .trim()
+                                                                .to_string(),
+                                                        });
+                                                }
+                                            }
+                                        }
+                                    });
                                 });
                             }
-                        }
-                    }
-                });
-            });
-        }
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if app.active_conv_id != 0
-                && ui
-                    .selectable_label(app.chat_attach_open, "📎")
-                    .on_hover_text("Adjuntar imagen o archivo")
-                    .clicked()
-            {
-                app.chat_attach_open = !app.chat_attach_open;
-            }
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut app.chat_draft)
-                    .desired_width((ui.available_width() - 105.0).max(110.0))
-                    .hint_text("Escribe un mensaje…"),
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                let attach_lbl = if app.chat_attach_open {
+                                    "× Adjunto"
+                                } else {
+                                    "+ Adjuntar"
+                                };
+                                if secondary_button(ui, p, attach_lbl)
+                                    .on_hover_text("Adjuntar imagen o archivo")
+                                    .clicked()
+                                {
+                                    app.chat_attach_open = !app.chat_attach_open;
+                                }
+
+                                let input_w = (ui.available_width() - 104.0).max(100.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut app.chat_draft)
+                                        .margin(egui::Margin::symmetric(12.0, 9.0))
+                                        .desired_width(input_w)
+                                        .hint_text("Escribe un mensaje…"),
+                                );
+                                let enter_pressed = resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                                let label = if app.chat_sending {
+                                    "Enviando…"
+                                } else {
+                                    "Enviar"
+                                };
+                                let clicked = ui
+                                    .add_sized(
+                                        egui::vec2(92.0, 36.0),
+                                        egui::Button::new(
+                                            egui::RichText::new(label)
+                                                .strong()
+                                                .color(contrast_fg(p.accent_primary)),
+                                        )
+                                        .fill(p.accent_primary)
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(8.0)),
+                                    )
+                                    .clicked();
+
+                                if clicked || enter_pressed {
+                                    *send_requested = true;
+                                    resp.request_focus();
+                                }
+                            });
+                        })
+                        .response;
+
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(comp_resp.rect.min.x, comp_resp.rect.min.y),
+                            egui::pos2(comp_resp.rect.max.x, comp_resp.rect.min.y),
+                        ],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
+
+                    // Messages ScrollArea occupying exact remaining height
+                    let scroll_h = ui.available_height().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, scroll_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("chat_msgs")
+                                .auto_shrink([false, false])
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    egui::Frame::none()
+                                        .inner_margin(egui::Margin::symmetric(22.0, 16.0))
+                                        .show(ui, |ui| {
+                                            let row_w = (width - 52.0).max(180.0);
+                                            ui.set_width(row_w);
+
+                                            if msgs.is_empty() {
+                                                ui.add_space((scroll_h * 0.20).max(20.0));
+                                                ui.vertical_centered(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new("Sin mensajes todavía")
+                                                            .heading()
+                                                            .strong(),
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "Escribe un mensaje abajo para iniciar la conversación.",
+                                                        )
+                                                        .color(p.text_muted),
+                                                    );
+                                                });
+                                                return;
+                                            }
+
+                                            let body_font =
+                                                egui::TextStyle::Body.resolve(ui.style());
+                                            let max_bubble_w =
+                                                (row_w * 0.74).clamp(210.0, 600.0);
+
+                                            for m in msgs {
+                                                let is_selected =
+                                                    app.chat_selected_ids.contains(&m.id);
+                                                let is_editing = app.chat_editing_id == Some(m.id);
+                                                let is_media = is_media_message(&m.content);
+
+                                                let bg = if is_selected {
+                                                    p.danger.gamma_multiply(0.14)
+                                                } else if m.is_mine {
+                                                    p.accent_primary.gamma_multiply(0.14)
+                                                } else {
+                                                    p.bg_elevated
+                                                };
+                                                let border = if is_selected {
+                                                    p.danger
+                                                } else if m.is_mine {
+                                                    p.accent_primary.gamma_multiply(0.36)
+                                                } else {
+                                                    p.border_subtle
+                                                };
+                                                let bubble_round = Rounding {
+                                                    nw: 15.0,
+                                                    ne: 15.0,
+                                                    sw: if m.is_mine { 15.0 } else { 4.0 },
+                                                    se: if m.is_mine { 4.0 } else { 15.0 },
+                                                };
+
+                                                let sender_est =
+                                                    (m.sender.chars().count() as f32 * 7.5) + 175.0;
+                                                let header_min_w = sender_est.min(max_bubble_w);
+
+                                                let (galley_opt, desired_w) =
+                                                    if is_editing {
+                                                        (None, max_bubble_w.max(260.0).min(row_w))
+                                                    } else if is_media {
+                                                        (None, 320.0_f32.min(max_bubble_w))
+                                                    } else {
+                                                        let g = ui.fonts(|f| {
+                                                            f.layout(
+                                                                m.content.clone(),
+                                                                body_font.clone(),
+                                                                p.text_primary,
+                                                                (max_bubble_w - 28.0).max(120.0),
+                                                            )
+                                                        });
+                                                        let dw = (g.size().x + 30.0)
+                                                            .max(header_min_w)
+                                                            .min(max_bubble_w);
+                                                        (Some(g), dw)
+                                                    };
+
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                                    if m.is_mine {
+                                                        ui.add_space(
+                                                            (row_w - desired_w).max(0.0),
+                                                        );
+                                                    }
+                                                    egui::Frame::none()
+                                                        .fill(bg)
+                                                        .stroke(Stroke::new(1.0_f32, border))
+                                                        .rounding(bubble_round)
+                                                        .inner_margin(egui::Margin::symmetric(
+                                                            14.0, 10.0,
+                                                        ))
+                                                        .show(ui, |ui| {
+                                                            let inner_w =
+                                                                (desired_w - 28.0).max(80.0);
+                                                            ui.vertical(|ui| {
+                                                                ui.set_width(inner_w);
+                                                                ui.set_max_width(inner_w);
+                                                                ui.spacing_mut().item_spacing =
+                                                                    egui::vec2(6.0, 5.0);
+
+                                                                ui.horizontal(|ui| {
+                                                                    if app.chat_select_mode {
+                                                                        let mut checked =
+                                                                            is_selected;
+                                                                        if ui
+                                                                            .checkbox(
+                                                                                &mut checked,
+                                                                                "",
+                                                                            )
+                                                                            .changed()
+                                                                        {
+                                                                            if checked {
+                                                                                if !app
+                                                                                    .chat_selected_ids
+                                                                                    .contains(&m.id)
+                                                                                {
+                                                                                    app.chat_selected_ids
+                                                                                        .push(m.id);
+                                                                                }
+                                                                            } else {
+                                                                                app.chat_selected_ids
+                                                                                    .retain(|id| {
+                                                                                        *id != m.id
+                                                                                    });
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    ui.label(
+                                                                        egui::RichText::new(
+                                                                            &m.sender,
+                                                                        )
+                                                                        .strong()
+                                                                        .small()
+                                                                        .color(if m.is_mine {
+                                                                            p.accent_primary
+                                                                        } else {
+                                                                            p.accent_secondary
+                                                                        }),
+                                                                    );
+                                                                    ui.label(
+                                                                        egui::RichText::new(
+                                                                            &m.created_at,
+                                                                        )
+                                                                        .small()
+                                                                        .color(p.text_muted),
+                                                                    );
+                                                                    ui.with_layout(
+                                                                        egui::Layout::right_to_left(
+                                                                            egui::Align::Center,
+                                                                        ),
+                                                                        |ui| {
+                                                                            if ui
+                                                                                .add(
+                                                                                    egui::Button::new(
+                                                                                        egui::RichText::new("ⓘ")
+                                                                                            .small()
+                                                                                            .color(p.text_muted),
+                                                                                    )
+                                                                                    .min_size(egui::vec2(18.0, 18.0))
+                                                                                    .frame(false),
+                                                                                )
+                                                                                .on_hover_text("Info del mensaje")
+                                                                                .clicked()
+                                                                            {
+                                                                                *info_msg = Some(m.id);
+                                                                            }
+                                                                            if m.is_mine
+                                                                                && m.content
+                                                                                    != "🚫 Mensaje eliminado"
+                                                                            {
+                                                                                if ui
+                                                                                    .add(
+                                                                                        egui::Button::new(
+                                                                                            egui::RichText::new("×")
+                                                                                                .small()
+                                                                                                .color(p.danger),
+                                                                                        )
+                                                                                        .min_size(egui::vec2(18.0, 18.0))
+                                                                                        .frame(false),
+                                                                                    )
+                                                                                    .on_hover_text("Eliminar mensaje")
+                                                                                    .clicked()
+                                                                                {
+                                                                                    *delete_msg = Some(m.id);
+                                                                                    if app.chat_editing_id == Some(m.id) {
+                                                                                        app.chat_editing_id = None;
+                                                                                        app.chat_edit_draft.clear();
+                                                                                    }
+                                                                                }
+                                                                                if ui
+                                                                                    .add(
+                                                                                        egui::Button::new(
+                                                                                            egui::RichText::new("✎")
+                                                                                                .small()
+                                                                                                .color(p.text_muted),
+                                                                                        )
+                                                                                        .min_size(egui::vec2(18.0, 18.0))
+                                                                                        .frame(false),
+                                                                                    )
+                                                                                    .on_hover_text("Editar mensaje")
+                                                                                    .clicked()
+                                                                                {
+                                                                                    app.chat_editing_id = Some(m.id);
+                                                                                    app.chat_edit_draft = m.content.clone();
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                    );
+                                                                });
+
+                                                                if is_editing {
+                                                                    ui.horizontal_wrapped(|ui| {
+                                                                        ui.add(
+                                                                            egui::TextEdit::singleline(
+                                                                                &mut app.chat_edit_draft,
+                                                                            )
+                                                                            .margin(egui::Margin::symmetric(8.0, 6.0))
+                                                                            .desired_width(
+                                                                                (inner_w - 150.0).max(110.0),
+                                                                            ),
+                                                                        );
+                                                                        if primary_button(
+                                                                            ui,
+                                                                            p,
+                                                                            "Guardar",
+                                                                        )
+                                                                        .clicked()
+                                                                            && !app
+                                                                                .chat_edit_draft
+                                                                                .trim()
+                                                                                .is_empty()
+                                                                        {
+                                                                            *edit_msg = Some((
+                                                                                m.id,
+                                                                                app.chat_edit_draft
+                                                                                    .trim()
+                                                                                    .to_string(),
+                                                                            ));
+                                                                            app.chat_editing_id =
+                                                                                None;
+                                                                            app.chat_edit_draft
+                                                                                .clear();
+                                                                        }
+                                                                        if secondary_button(
+                                                                            ui,
+                                                                            p,
+                                                                            "Cancelar",
+                                                                        )
+                                                                        .clicked()
+                                                                        {
+                                                                            app.chat_editing_id =
+                                                                                None;
+                                                                            app.chat_edit_draft
+                                                                                .clear();
+                                                                        }
+                                                                    });
+                                                                } else if let Some(galley) =
+                                                                    galley_opt
+                                                                {
+                                                                    ui.label(galley);
+                                                                } else {
+                                                                    render_message_content(
+                                                                        ui,
+                                                                        p,
+                                                                        &app.server_url,
+                                                                        &m.content,
+                                                                        open_media_url,
+                                                                    );
+                                                                }
+                                                            });
+                                                        });
+                                                });
+                                                ui.add_space(10.0);
+                                            }
+                                        });
+                                });
+                        },
+                    );
+                },
             );
-            let enter_pressed =
-                resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-            let label = if app.chat_sending { "Enviando…" } else { "Enviar" };
-            let clicked = primary_button(ui, p, label).clicked();
-
-            if clicked || enter_pressed {
-                *send_requested = true;
-                resp.request_focus();
-            }
-        });
-    });
+        },
+    );
 }
 
 fn show_group_manage_panel(
@@ -1134,27 +1647,31 @@ fn show_group_manage_panel(
 
     egui::ScrollArea::vertical()
         .id_salt("chat_group_manage_scroll")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             // Información del grupo
             elevated_frame(p).show(ui, |ui| {
                 ui.label(egui::RichText::new("Información del grupo").strong());
-                if !dto.image_url.is_empty() {
-                    if ui.small_button("🖼 Ver imagen del grupo ↗").clicked() {
-                        *open_media_url = Some(resolve_media_url(&app.server_url, &dto.image_url));
-                    }
+                if !dto.image_url.is_empty()
+                    && secondary_button(ui, p, "Ver imagen del grupo ↗").clicked()
+                {
+                    *open_media_url = Some(resolve_media_url(&app.server_url, &dto.image_url));
                 }
                 if dto.can_edit_group_info {
                     ui.add(
                         egui::TextEdit::singleline(&mut app.chat_group_edit_name)
+                            .margin(egui::Margin::symmetric(8.0, 6.0))
                             .desired_width(ui.available_width().min(320.0))
                             .hint_text("Nombre del grupo"),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut app.chat_group_edit_desc)
+                            .margin(egui::Margin::symmetric(8.0, 6.0))
                             .desired_width(ui.available_width().min(420.0))
                             .hint_text("Descripción del grupo"),
                     );
-                    if primary_button(ui, p, "💾 Guardar info").clicked()
+                    if primary_button(ui, p, "Guardar info").clicked()
                         && !app.chat_group_edit_name.trim().is_empty()
                     {
                         *group_action = Some(GroupAction::UpdateInfo {
@@ -1176,7 +1693,7 @@ fn show_group_manage_panel(
                                 p.accent_secondary.gamma_multiply(0.20),
                                 p.accent_secondary,
                             );
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("×").clicked() {
                                 app.chat_group_img_dropped_name = None;
                                 app.chat_group_img_dropped_bytes = None;
                             }
@@ -1186,6 +1703,7 @@ fn show_group_manage_panel(
                         #[cfg(not(target_arch = "wasm32"))]
                         ui.add(
                             egui::TextEdit::singleline(&mut app.chat_group_img_path)
+                                .margin(egui::Margin::symmetric(8.0, 6.0))
                                 .desired_width(ui.available_width().min(280.0))
                                 .hint_text("Ruta de imagen o arrástrala aquí…"),
                         );
@@ -1195,7 +1713,7 @@ fn show_group_manage_panel(
                                 .small()
                                 .color(p.text_muted),
                         );
-                        if ui.button("📷 Cambiar imagen").clicked() {
+                        if secondary_button(ui, p, "Cambiar imagen").clicked() {
                             if let Some(bytes) = app.chat_group_img_dropped_bytes.take() {
                                 let name = app
                                     .chat_group_img_dropped_name
@@ -1229,8 +1747,6 @@ fn show_group_manage_panel(
                 }
             });
 
-            ui.add_space(8.0);
-
             // Miembros
             elevated_frame(p).show(ui, |ui| {
                 ui.label(
@@ -1240,10 +1756,11 @@ fn show_group_manage_panel(
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut app.chat_group_add_user)
+                                .margin(egui::Margin::symmetric(8.0, 6.0))
                                 .desired_width(ui.available_width().min(220.0))
                                 .hint_text("@usuario a añadir"),
                         );
-                        if primary_button(ui, p, "➕ Añadir").clicked()
+                        if primary_button(ui, p, "+ Añadir").clicked()
                             && !app.chat_group_add_user.trim().is_empty()
                         {
                             *group_action = Some(GroupAction::AddMember {
@@ -1265,7 +1782,7 @@ fn show_group_manage_panel(
                                 .color(p.text_muted),
                         );
                         if ui
-                            .small_button("👤")
+                            .small_button("Perfil")
                             .on_hover_text("Ver perfil público")
                             .clicked()
                         {
@@ -1276,7 +1793,7 @@ fn show_group_manage_panel(
                         if m.is_owner {
                             badge_pill(
                                 ui,
-                                "👑 Owner",
+                                "Owner",
                                 p.accent_primary.gamma_multiply(0.20),
                                 p.accent_primary,
                             );
@@ -1306,7 +1823,7 @@ fn show_group_manage_panel(
                         if dto.can_transfer_ownership
                             && !m.is_owner
                             && ui
-                                .small_button("👑 Ceder")
+                                .small_button("Ceder")
                                 .on_hover_text("Transferir ownership")
                                 .clicked()
                         {
@@ -1319,7 +1836,7 @@ fn show_group_manage_panel(
                         if dto.can_remove_members
                             && !m.is_owner
                             && ui
-                                .small_button(egui::RichText::new("✕").color(p.danger))
+                                .small_button(egui::RichText::new("×").color(p.danger))
                                 .on_hover_text("Expulsar del grupo")
                                 .clicked()
                         {
@@ -1331,8 +1848,6 @@ fn show_group_manage_panel(
                     });
                 }
             });
-
-            ui.add_space(8.0);
 
             // Rangos
             elevated_frame(p).show(ui, |ui| {
@@ -1371,7 +1886,7 @@ fn show_group_manage_panel(
                         if dto.can_manage_ranks
                             && !r.is_owner_rank
                             && ui
-                                .small_button(egui::RichText::new("🗑").color(p.danger))
+                                .small_button(egui::RichText::new("×").color(p.danger))
                                 .on_hover_text("Eliminar rango")
                                 .clicked()
                         {
@@ -1389,11 +1904,13 @@ fn show_group_manage_panel(
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut app.chat_rank_name)
+                                .margin(egui::Margin::symmetric(8.0, 6.0))
                                 .desired_width(160.0)
                                 .hint_text("Nombre del rango"),
                         );
                         ui.add(
                             egui::TextEdit::singleline(&mut app.chat_rank_color)
+                                .margin(egui::Margin::symmetric(8.0, 6.0))
                                 .desired_width(90.0)
                                 .hint_text("#00d4ff"),
                         );
@@ -1409,7 +1926,7 @@ fn show_group_manage_panel(
                         ui.checkbox(&mut app.chat_rank_can_pin, "Fijar msgs");
                         ui.checkbox(&mut app.chat_rank_can_transfer, "Transferir");
                     });
-                    if primary_button(ui, p, "➕ Crear rango").clicked()
+                    if primary_button(ui, p, "+ Crear rango").clicked()
                         && !app.chat_rank_name.trim().is_empty()
                     {
                         *group_action = Some(GroupAction::CreateRank {
@@ -1433,13 +1950,8 @@ fn show_group_manage_panel(
                 }
             });
 
-            ui.add_space(8.0);
-            if ui
-                .button(egui::RichText::new("🚪 Salir del grupo").color(p.danger))
-                .clicked()
-            {
+            if danger_button(ui, p, "Salir del grupo").clicked() {
                 *group_action = Some(GroupAction::LeaveGroup(dto.conversation_id));
             }
         });
 }
-

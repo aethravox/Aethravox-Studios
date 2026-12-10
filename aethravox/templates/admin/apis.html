@@ -72,10 +72,17 @@
 
             <div class="apis-grid-4" style="margin-top:10px">
                 <div class="apis-field">
+                    <label>Aris local (Ollama)</label>
+                    <select id="cfg-local-enabled" class="form-input">
+                        <option value="1" {% if local_enabled %}selected{% endif %}>Activado (Local + Failover APIs)</option>
+                        <option value="0" {% if !local_enabled %}selected{% endif %}>Desactivado (Solo APIs externas)</option>
+                    </select>
+                </div>
+                <div class="apis-field">
                     <label>Créditos diarios IA / usuario (Aris)</label>
                     <input type="number" id="cfg-credits-limit" class="form-input" min="10" value="{{ daily_credits_limit }}">
                 </div>
-                <div class="apis-field" style="grid-column: span 3">
+                <div class="apis-field" style="grid-column: span 2">
                     <label>URL web externa de AethraMail (redirección directa desde el menú)</label>
                     <input type="url" id="cfg-aethramail-url" class="form-input" value="{{ aethramail_url }}" placeholder="https://mail.aethravoxstudios.duckdns.org (vacío = vinculación interna)">
                 </div>
@@ -348,6 +355,7 @@ async function saveArisConfig(e) {
     const statusEl = document.getElementById('cfg-save-status');
     statusEl.textContent = 'Guardando...';
     const data = await postForm('/admin/apis/config', {
+        local_enabled: document.getElementById('cfg-local-enabled').value,
         rotation_enabled: document.getElementById('cfg-rotation-enabled').value,
         rotation_strategy: document.getElementById('cfg-rotation-strategy').value,
         cooldown_minutes: document.getElementById('cfg-cooldown').value,

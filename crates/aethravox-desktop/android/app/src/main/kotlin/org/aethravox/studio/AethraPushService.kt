@@ -75,7 +75,7 @@ class AethraPushService : Service() {
     private val pingRunnable = object : Runnable {
         override fun run() {
             if (!running.get()) return
-            ws?.send("{"type":"ping"}")
+            ws?.send("{\"type\":\"ping\"}")
             handler.postDelayed(this, 25_000L)
         }
     }

@@ -106,6 +106,7 @@ pub struct AdminApisPage {
     pub keys: Vec<crate::handlers::aris::ApiKeyRow>,
     pub providers: Vec<crate::handlers::aris::ApiProviderRow>,
     pub logs: Vec<crate::handlers::aris::ApiRotationLogRow>,
+    pub local_enabled: bool,
     pub rotation_enabled: bool,
     pub rotation_strategy: String,
     pub cooldown_minutes: i64,

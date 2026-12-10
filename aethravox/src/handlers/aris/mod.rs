@@ -799,6 +799,11 @@ pub async fn api_send_message(
         system_prompt.push_str("\n\nMODO INSTANTÁNEO: Responde directo al grano sin rodeos ni relleno.");
     }
 
+    let local_enabled = state.db.aris_get_config("local_enabled").await
+        .ok().flatten()
+        .map(|v| v.trim() != "0" && v.trim() != "false")
+        .unwrap_or(true);
+
     let ollama_url = state.db.aris_get_config("ollama_url").await
         .ok().flatten()
         .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
@@ -821,42 +826,46 @@ pub async fn api_send_message(
         let mut used_model = String::from("Aris");
         let mut used_provider = String::from("ollama");
 
-        // 1) INTENTAR OLLAMA LOCAL (Aris)
-        match chat_stream_ollama_opts(
-            &ollama_url,
-            "Aris",
-            &system_prompt,
-            ollama_messages.clone(),
-            think,
-            &mode_owned,
-            &level_owned,
-        )
-        .await
-        {
-            Ok(mut ollama_stream) => {
-                use futures::StreamExt;
-                while let Some(item_result) = ollama_stream.next().await {
-                    match item_result {
-                        Ok(OllamaStreamItem::Thinking(t)) => {
-                            thinking_response.push_str(&t);
-                            let payload = serde_json::json!({ "text": t }).to_string();
-                            yield Ok::<Event, Infallible>(Event::default().event("thinking").data(payload));
-                        }
-                        Ok(OllamaStreamItem::Chunk(text)) => {
-                            full_response.push_str(&text);
-                            let payload = serde_json::json!({ "text": text }).to_string();
-                            yield Ok::<Event, Infallible>(Event::default().event("chunk").data(payload));
-                        }
-                        Err(e) => {
-                            tracing::warn!("Ollama stream error: {}", e);
-                            break;
+        // 1) INTENTAR OLLAMA LOCAL (Aris) si local_enabled está activo
+        if local_enabled {
+            match chat_stream_ollama_opts(
+                &ollama_url,
+                "Aris",
+                &system_prompt,
+                ollama_messages.clone(),
+                think,
+                &mode_owned,
+                &level_owned,
+            )
+            .await
+            {
+                Ok(mut ollama_stream) => {
+                    use futures::StreamExt;
+                    while let Some(item_result) = ollama_stream.next().await {
+                        match item_result {
+                            Ok(OllamaStreamItem::Thinking(t)) => {
+                                thinking_response.push_str(&t);
+                                let payload = serde_json::json!({ "text": t }).to_string();
+                                yield Ok::<Event, Infallible>(Event::default().event("thinking").data(payload));
+                            }
+                            Ok(OllamaStreamItem::Chunk(text)) => {
+                                full_response.push_str(&text);
+                                let payload = serde_json::json!({ "text": text }).to_string();
+                                yield Ok::<Event, Infallible>(Event::default().event("chunk").data(payload));
+                            }
+                            Err(e) => {
+                                tracing::warn!("Ollama stream error: {}", e);
+                                break;
+                            }
                         }
                     }
                 }
+                Err(e) => {
+                    tracing::warn!("Ollama no disponible ({}), probando failover externo...", e);
+                }
             }
-            Err(e) => {
-                tracing::warn!("Ollama no disponible ({}), probando failover externo...", e);
-            }
+        } else {
+            tracing::debug!("Aris local (Ollama) desactivado en config; usando APIs externas directamente.");
         }
 
         if !full_response.trim().is_empty() {

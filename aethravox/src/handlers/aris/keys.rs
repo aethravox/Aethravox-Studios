@@ -48,6 +48,7 @@ pub struct ReorderProviderForm {
 
 #[derive(Debug, Deserialize)]
 pub struct ArisConfigForm {
+    pub local_enabled: Option<String>,
     pub rotation_enabled: Option<String>,
     pub rotation_strategy: Option<String>,
     pub cooldown_minutes: Option<String>,
@@ -78,6 +79,8 @@ pub async fn admin_apis_page(
     let providers = state.db.list_api_providers_full().await.unwrap_or_default();
     let logs = state.db.list_rotation_logs(40).await.unwrap_or_default();
 
+    let local_enabled = state.db.aris_get_config("local_enabled").await
+        .ok().flatten().map(|v| v.trim() != "0" && v.trim() != "false").unwrap_or(true);
     let rotation_enabled = state.db.aris_get_config("rotation_enabled").await
         .ok().flatten().map(|v| v.trim() != "0" && v.trim() != "false").unwrap_or(true);
     let rotation_strategy = state.db.aris_get_config("rotation_strategy").await
@@ -105,6 +108,7 @@ pub async fn admin_apis_page(
         keys,
         providers,
         logs,
+        local_enabled,
         rotation_enabled,
         rotation_strategy,
         cooldown_minutes,
@@ -397,6 +401,10 @@ pub async fn api_save_aris_config(
         return Json(serde_json::json!({"error": "no_autorizado"})).into_response();
     }
 
+    if let Some(v) = form.local_enabled {
+        let norm = if matches!(v.trim(), "0" | "false" | "off") { "0" } else { "1" };
+        let _ = state.db.aris_set_config("local_enabled", norm).await;
+    }
     if let Some(v) = form.rotation_enabled {
         let norm = if matches!(v.trim(), "0" | "false" | "off") { "0" } else { "1" };
         let _ = state.db.aris_set_config("rotation_enabled", norm).await;

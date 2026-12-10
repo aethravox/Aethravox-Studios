@@ -1,12 +1,15 @@
 use aethravox_core::{ArisChatDto, ArisMessageDto, ArisMode};
-use egui::Rounding;
+use egui::{Rounding, Stroke};
 
 use crate::api::{
     spawn_aris_chats, spawn_aris_create_chat, spawn_aris_credits, spawn_aris_delete_chat,
     spawn_aris_messages, spawn_aris_pin_chat, spawn_aris_send,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, draw_nav_icon, primary_button, secondary_button, segmented_tab, NavIcon, Palette};
+use crate::theme::{
+    badge_pill, contrast_fg, draw_nav_icon, paint_ambient_glow, secondary_button,
+    segmented_tab, NavIcon, Palette,
+};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -18,40 +21,84 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut refresh = false;
 
     let mobile = app.is_mobile_layout(&ctx);
+    let avail = ui.available_size();
+    let shell_w = avail.x.max(280.0);
+    let shell_h = avail.y.max(260.0);
 
-    if mobile {
-        if !app.mobile_detail_open {
-            show_aris_list(
-                app,
-                ui,
-                p,
-                ui.available_width(),
-                &mut create_chat,
-                &mut refresh,
-                &mut select_chat,
-                &mut pin_chat,
-                &mut delete_chat,
-            );
-        } else {
-            show_aris_pane(app, ui, p, true, &mut send_prompt);
-        }
-    } else {
-        ui.horizontal(|ui| {
-            show_aris_list(
-                app,
-                ui,
-                p,
-                250.0,
-                &mut create_chat,
-                &mut refresh,
-                &mut select_chat,
-                &mut pin_chat,
-                &mut delete_chat,
-            );
-            ui.add_space(8.0);
-            show_aris_pane(app, ui, p, false, &mut send_prompt);
+    egui::Frame::none()
+        .fill(p.bg_surface)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+        .rounding(Rounding::same(14.0))
+        .inner_margin(egui::Margin::same(0.0))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(shell_w, shell_h));
+            ui.set_max_width(shell_w);
+            ui.set_max_height(shell_h);
+
+            if mobile {
+                if !app.mobile_detail_open {
+                    show_aris_list(
+                        app,
+                        ui,
+                        p,
+                        shell_w,
+                        shell_h,
+                        true,
+                        &mut create_chat,
+                        &mut refresh,
+                        &mut select_chat,
+                        &mut pin_chat,
+                        &mut delete_chat,
+                    );
+                } else {
+                    show_aris_pane(app, ui, p, shell_w, shell_h, true, &mut send_prompt);
+                }
+            } else {
+                let left_w = (shell_w * 0.28).clamp(235.0, 290.0);
+                let right_w = (shell_w - left_w).max(260.0);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.horizontal(|ui| {
+                    let rail_resp = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(left_w, shell_h),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                show_aris_list(
+                                    app,
+                                    ui,
+                                    p,
+                                    left_w,
+                                    shell_h,
+                                    false,
+                                    &mut create_chat,
+                                    &mut refresh,
+                                    &mut select_chat,
+                                    &mut pin_chat,
+                                    &mut delete_chat,
+                                );
+                            },
+                        )
+                        .response;
+
+                    let div_x = rail_resp.rect.max.x;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(div_x, rail_resp.rect.min.y),
+                            egui::pos2(div_x, rail_resp.rect.max.y),
+                        ],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
+
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right_w, shell_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            show_aris_pane(app, ui, p, right_w, shell_h, false, &mut send_prompt);
+                        },
+                    );
+                });
+            }
         });
-    }
 
     if refresh && !app.offline_mode && app.token.is_some() {
         spawn_aris_chats(
@@ -150,6 +197,19 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     if let Some(prompt) = send_prompt {
         if app.offline_mode || app.token.is_none() {
+            if app.active_aris_chat_id == 0 {
+                let next_id = app.aris_chats.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                app.aris_chats.insert(
+                    0,
+                    ArisChatDto {
+                        id: next_id,
+                        title: prompt.chars().take(28).collect(),
+                        pinned: false,
+                        updated_at: "Ahora".into(),
+                    },
+                );
+                app.active_aris_chat_id = next_id;
+            }
             let next_id = app.aris_messages.len() as i64 + 1;
             app.aris_messages.push(ArisMessageDto {
                 id: next_id,
@@ -162,7 +222,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 id: next_id + 1,
                 role: "assistant".into(),
                 content: format!(
-                    "[Modo {}] Recibido: \"{}\". Inicia sesión conectado al servidor para respuestas reales de Aris (Ollama / Failover).",
+                    "[Modo {}] Recibido: \"{}\". Inicia sesión conectado al servidor para respuestas reales de Aris.",
                     app.aris_mode.label(),
                     prompt
                 ),
@@ -202,269 +262,669 @@ fn show_aris_list(
     ui: &mut egui::Ui,
     p: &Palette,
     width: f32,
+    height: f32,
+    mobile: bool,
     create_chat: &mut bool,
     refresh: &mut bool,
     select_chat: &mut Option<i64>,
     pin_chat: &mut Option<i64>,
     delete_chat: &mut Option<i64>,
 ) {
-    card_frame(p).show(ui, |ui| {
-        ui.set_width(width);
-        ui.set_min_height(ui.available_height());
-        ui.horizontal(|ui| {
-            let (ico_r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-            draw_nav_icon(ui.painter(), ico_r, NavIcon::Aris, p.accent_primary);
-            ui.heading("Aris");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, p, "+ Nuevo").clicked() {
-                    *create_chat = true;
-                }
-                if ui.button("↻").on_hover_text("Actualizar").clicked() {
-                    *refresh = true;
-                }
-            });
-        });
-        ui.separator();
+    let rounding = if mobile {
+        Rounding::same(14.0)
+    } else {
+        Rounding {
+            nw: 14.0,
+            ne: 0.0,
+            sw: 14.0,
+            se: 0.0,
+        }
+    };
 
-        egui::ScrollArea::vertical()
-            .id_salt("aris_chat_list")
-            .show(ui, |ui| {
-                for c in &app.aris_chats {
-                    let active = c.id == app.active_aris_chat_id;
-                    let mut acted = false;
-                    let fr = egui::Frame::none()
-                        .fill(if active { p.bg_elevated } else { p.bg_base })
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            if active { p.accent_primary } else { p.border_subtle },
-                        ))
-                        .rounding(Rounding::same(9.0))
-                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button("🗑")
-                                        .on_hover_text("Eliminar chat")
-                                        .clicked()
-                                    {
-                                        *delete_chat = Some(c.id);
-                                        acted = true;
-                                    }
-                                    if ui
-                                        .small_button("📌")
-                                        .on_hover_text("Fijar / Desfijar")
-                                        .clicked()
-                                    {
-                                        *pin_chat = Some(c.id);
-                                        acted = true;
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            let label = if c.pinned {
-                                                format!("📌 {}", c.title)
+    egui::Frame::none()
+        .fill(p.bg_base)
+        .rounding(rounding)
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2((width - 28.0).max(160.0), (height - 28.0).max(180.0)));
+            ui.set_max_width((width - 28.0).max(160.0));
+            ui.set_max_height((height - 28.0).max(180.0));
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+
+            ui.horizontal(|ui| {
+                let (ico_r, _) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    ico_r,
+                    Rounding::same(7.0),
+                    p.accent_primary.gamma_multiply(0.14),
+                );
+                draw_nav_icon(ui.painter(), ico_r.shrink(5.0), NavIcon::Aris, p.accent_primary);
+                ui.label(egui::RichText::new("Aris").heading().strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("+ Nuevo")
+                                    .small()
+                                    .strong()
+                                    .color(contrast_fg(p.accent_primary)),
+                            )
+                            .fill(p.accent_primary)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 28.0)),
+                        )
+                        .clicked()
+                    {
+                        *create_chat = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("↻")
+                                    .small()
+                                    .color(p.text_primary),
+                            )
+                            .fill(p.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, p.border_strong))
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(28.0, 28.0)),
+                        )
+                        .on_hover_text("Actualizar")
+                        .clicked()
+                    {
+                        *refresh = true;
+                    }
+                });
+            });
+
+            ui.add_space(2.0);
+            let sep_y = ui.cursor().min.y;
+            let sep_x0 = ui.cursor().min.x;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(sep_x0, sep_y),
+                    egui::pos2(sep_x0 + ui.available_width(), sep_y),
+                ],
+                Stroke::new(1.0_f32, p.border_subtle),
+            );
+            ui.add_space(6.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("aris_chat_list")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if app.aris_chats.is_empty() {
+                        ui.add_space(16.0);
+                        egui::Frame::none()
+                            .fill(p.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::same(12.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Todavía no tienes chats con Aris. Pulsa \"+ Nuevo\" para empezar.",
+                                    )
+                                    .small()
+                                    .color(p.text_muted),
+                                );
+                            });
+                        return;
+                    }
+
+                    for c in &app.aris_chats {
+                        let active = c.id == app.active_aris_chat_id;
+                        let mut acted = false;
+                        let fr = egui::Frame::none()
+                            .fill(if active { p.bg_surface } else { p.bg_base })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if active {
+                                    p.accent_primary.gamma_multiply(0.75)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                },
+                            ))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 9.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new("×")
+                                                        .color(p.text_muted),
+                                                )
+                                                .min_size(egui::vec2(20.0, 20.0))
+                                                .frame(false),
+                                            )
+                                            .on_hover_text("Eliminar chat")
+                                            .clicked()
+                                        {
+                                            *delete_chat = Some(c.id);
+                                            acted = true;
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new(if c.pinned {
+                                                        "★"
+                                                    } else {
+                                                        "☆"
+                                                    })
+                                                    .color(if c.pinned {
+                                                        p.accent_primary
+                                                    } else {
+                                                        p.text_muted
+                                                    }),
+                                                )
+                                                .min_size(egui::vec2(20.0, 20.0))
+                                                .frame(false),
+                                            )
+                                            .on_hover_text(if c.pinned {
+                                                "Desfijar"
                                             } else {
-                                                c.title.clone()
-                                            };
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(label).color(if active {
+                                                "Fijar"
+                                            })
+                                            .clicked()
+                                        {
+                                            *pin_chat = Some(c.id);
+                                            acted = true;
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let title_rt = egui::RichText::new(&c.title)
+                                                    .color(if active {
                                                         p.text_primary
                                                     } else {
                                                         p.text_secondary
-                                                    }),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
+                                                    });
+                                                ui.add(
+                                                    egui::Label::new(if active {
+                                                        title_rt.strong()
+                                                    } else {
+                                                        title_rt
+                                                    })
+                                                    .truncate(),
+                                                );
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+
+                        let row_resp = fr.response.interact(egui::Sense::click());
+                        if row_resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            if !active {
+                                ui.painter().rect_stroke(
+                                    row_resp.rect,
+                                    Rounding::same(10.0),
+                                    Stroke::new(1.0_f32, p.border_subtle),
+                                );
+                            }
+                        }
+                        if row_resp.clicked() && !acted {
+                            *select_chat = Some(c.id);
+                        }
+                        if active {
+                            let r = row_resp.rect;
+                            let bar = egui::Rect::from_min_size(
+                                egui::pos2(r.min.x + 2.0, r.min.y + 7.0),
+                                egui::vec2(3.0, (r.height() - 14.0).max(8.0)),
                             );
-                        });
-                    let row_resp = fr.response.interact(egui::Sense::click());
-                    if row_resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
+                        }
+                        ui.add_space(4.0);
                     }
-                    if row_resp.clicked() && !acted {
-                        *select_chat = Some(c.id);
-                    }
-                    if active {
-                        let r = row_resp.rect;
-                        let bar = egui::Rect::from_min_size(
-                            egui::pos2(r.min.x + 2.0, r.min.y + 6.0),
-                            egui::vec2(3.0, (r.height() - 12.0).max(8.0)),
-                        );
-                        ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
-                    }
-                    ui.add_space(5.0);
-                }
-            });
-    });
+                });
+        });
 }
 
 fn show_aris_pane(
     app: &mut AethravoxApp,
     ui: &mut egui::Ui,
     p: &Palette,
+    width: f32,
+    height: f32,
     show_back: bool,
     send_prompt: &mut Option<String>,
 ) {
-    card_frame(p).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(ui.available_height());
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::LEFT),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, height));
+            ui.set_max_width(width);
+            ui.set_max_height(height);
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
 
-        ui.horizontal_wrapped(|ui| {
-            if show_back && secondary_button(ui, p, "← Chats").clicked() {
-                app.mobile_detail_open = false;
-            }
-            let (ico_r, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-            ui.painter().rect_filled(
-                ico_r,
-                Rounding::same(7.0),
-                p.accent_primary.gamma_multiply(0.14),
-            );
-            draw_nav_icon(ui.painter(), ico_r.shrink(4.0), NavIcon::Aris, p.accent_primary);
-            ui.heading("Aris Core");
-            if app.offline_mode || app.token.is_none() {
-                badge_pill(
-                    ui,
-                    "Demo local",
-                    p.accent_secondary.gamma_multiply(0.18),
-                    p.accent_secondary,
-                );
-            } else {
-                badge_pill(
-                    ui,
-                    &format!(
-                        "Créditos: {}/{}",
-                        app.aris_credits.remaining, app.aris_credits.daily_limit
-                    ),
-                    p.success.gamma_multiply(0.18),
-                    p.success,
-                );
-            }
-            egui::Frame::none()
-                .fill(p.bg_base)
-                .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
-                .rounding(Rounding::same(9.0))
-                .inner_margin(egui::Margin::same(3.0))
+            // 1) Top header bar
+            let hdr_resp = egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(20.0, 12.0))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for mode in [ArisMode::Instantaneo, ArisMode::Rapido, ArisMode::Pensando] {
-                            if segmented_tab(ui, p, app.aris_mode == mode, mode.label()).clicked() {
-                                app.aris_mode = mode;
-                            }
+                    ui.set_width((width - 40.0).max(120.0));
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if show_back && secondary_button(ui, p, "← Chats").clicked() {
+                            app.mobile_detail_open = false;
                         }
-                    });
-                });
-        });
+                        let (ico_r, _) =
+                            ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+                        ui.painter().rect_filled(
+                            ico_r,
+                            Rounding::same(8.0),
+                            p.accent_primary.gamma_multiply(0.15),
+                        );
+                        ui.painter().rect_stroke(
+                            ico_r,
+                            Rounding::same(8.0),
+                            Stroke::new(1.0_f32, p.accent_primary.gamma_multiply(0.35)),
+                        );
+                        draw_nav_icon(
+                            ui.painter(),
+                            ico_r.shrink(5.0),
+                            NavIcon::Aris,
+                            p.accent_primary,
+                        );
 
-        if let Some(err) = &app.aris_error {
-            ui.label(egui::RichText::new(err).small().color(p.danger));
-        }
-        ui.separator();
-
-        let msg_h = (ui.available_height() - 56.0).max(160.0);
-        egui::ScrollArea::vertical()
-            .id_salt("aris_msgs")
-            .max_height(msg_h)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for m in &app.aris_messages {
-                    let is_user = m.role == "user";
-                    let bubble_round = Rounding {
-                        nw: 14.0,
-                        ne: 14.0,
-                        sw: if is_user { 14.0 } else { 4.0 },
-                        se: if is_user { 4.0 } else { 14.0 },
-                    };
-                    let fill = if is_user {
-                        p.accent_secondary.gamma_multiply(0.11)
-                    } else {
-                        p.bg_elevated
-                    };
-                    let stroke = if is_user {
-                        p.accent_secondary.gamma_multiply(0.32)
-                    } else {
-                        p.border_subtle
-                    };
-                    egui::Frame::none()
-                        .fill(fill)
-                        .stroke(egui::Stroke::new(1.0_f32, stroke))
-                        .rounding(bubble_round)
-                        .inner_margin(egui::Margin::symmetric(14.0, 11.0))
-                        .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                if !is_user {
-                                    let (sp_r, _) = ui.allocate_exact_size(
-                                        egui::vec2(14.0, 14.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    draw_nav_icon(
-                                        ui.painter(),
-                                        sp_r,
-                                        NavIcon::Aris,
-                                        p.accent_primary,
-                                    );
-                                }
-                                ui.label(
-                                    egui::RichText::new(if is_user { "Tú" } else { "Aris" })
-                                        .strong()
-                                        .color(if is_user {
-                                            p.accent_secondary
-                                        } else {
-                                            p.accent_primary
-                                        }),
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Aris Core").strong().size(15.5));
+                                let (dot_r, _) = ui.allocate_exact_size(
+                                    egui::vec2(8.0, 8.0),
+                                    egui::Sense::hover(),
                                 );
-                                if let Some(model) = &m.model {
-                                    badge_pill(ui, model, p.bg_base, p.text_muted);
-                                }
-                                ui.label(
-                                    egui::RichText::new(&m.created_at)
-                                        .small()
-                                        .color(p.text_muted),
-                                );
+                                let dot_col = if app.offline_mode || app.token.is_none() {
+                                    p.accent_secondary
+                                } else {
+                                    p.success
+                                };
+                                ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
                             });
-                            ui.add_space(4.0);
-                            ui.label(&m.content);
+                            let sub = if app.offline_mode || app.token.is_none() {
+                                "Modo demo local".to_string()
+                            } else {
+                                format!(
+                                    "Créditos hoy: {}/{}",
+                                    app.aris_credits.remaining, app.aris_credits.daily_limit
+                                )
+                            };
+                            ui.label(egui::RichText::new(sub).small().color(p.text_muted));
                         });
-                    ui.add_space(6.0);
-                }
-                if app.aris_busy {
-                    ui.label(
-                        egui::RichText::new("✨ Aris está pensando…")
-                            .italics()
-                            .color(p.accent_primary),
-                    );
-                }
-            });
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let enter = ui
-                .add(
-                    egui::TextEdit::singleline(&mut app.aris_draft)
-                        .desired_width((ui.available_width() - 105.0).max(120.0))
-                        .hint_text("Pregúntale a Aris…"),
-                )
-                .lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::Frame::none()
+                                .fill(p.bg_base)
+                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                                .rounding(Rounding::same(9.0))
+                                .inner_margin(egui::Margin::same(3.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                        for mode in [
+                                            ArisMode::Instantaneo,
+                                            ArisMode::Rapido,
+                                            ArisMode::Pensando,
+                                        ] {
+                                            if segmented_tab(
+                                                ui,
+                                                p,
+                                                app.aris_mode == mode,
+                                                mode.label(),
+                                            )
+                                            .clicked()
+                                            {
+                                                app.aris_mode = mode;
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    });
+                })
+                .response;
 
-            let label = if app.aris_busy {
-                "Pensando…"
-            } else {
-                "Enviar"
-            };
-            if (primary_button(ui, p, label).clicked() || enter) && !app.aris_busy {
-                let prompt = app.aris_draft.trim().to_string();
-                if !prompt.is_empty() {
-                    *send_prompt = Some(prompt);
-                    app.aris_draft.clear();
-                }
+            ui.painter().line_segment(
+                [
+                    egui::pos2(hdr_resp.rect.min.x, hdr_resp.rect.max.y),
+                    egui::pos2(hdr_resp.rect.max.x, hdr_resp.rect.max.y),
+                ],
+                Stroke::new(1.0_f32, p.border_subtle),
+            );
+
+            if let Some(err) = &app.aris_error {
+                egui::Frame::none()
+                    .fill(p.danger.gamma_multiply(0.12))
+                    .inner_margin(egui::Margin::symmetric(20.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width((width - 40.0).max(120.0));
+                        ui.label(egui::RichText::new(err).small().color(p.danger));
+                    });
             }
-        });
-    });
+
+            // 2) Bottom-up workspace: composer pinned at bottom, messages scroll above
+            let body_h = ui.available_height().max(120.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, body_h),
+                egui::Layout::bottom_up(egui::Align::LEFT),
+                |ui| {
+                    ui.set_min_size(egui::vec2(width, body_h));
+                    ui.set_max_width(width);
+                    ui.set_max_height(body_h);
+
+                    // Composer dock (drawn FIRST at bottom)
+                    let comp_resp = egui::Frame::none()
+                        .fill(p.bg_base)
+                        .rounding(Rounding {
+                            nw: 0.0,
+                            ne: 0.0,
+                            sw: if show_back { 14.0 } else { 0.0 },
+                            se: 14.0,
+                        })
+                        .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+                        .show(ui, |ui| {
+                            ui.set_width((width - 40.0).max(120.0));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                let input_w = (ui.available_width() - 104.0).max(110.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut app.aris_draft)
+                                        .margin(egui::Margin::symmetric(12.0, 9.0))
+                                        .desired_width(input_w)
+                                        .hint_text("Pregúntale cualquier cosa a Aris…"),
+                                );
+                                let enter = resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                                let label = if app.aris_busy {
+                                    "Pensando…"
+                                } else {
+                                    "Enviar"
+                                };
+                                let btn_clicked = ui
+                                    .add_sized(
+                                        egui::vec2(92.0, 36.0),
+                                        egui::Button::new(
+                                            egui::RichText::new(label)
+                                                .strong()
+                                                .color(contrast_fg(p.accent_primary)),
+                                        )
+                                        .fill(p.accent_primary)
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(8.0)),
+                                    )
+                                    .clicked();
+
+                                if (btn_clicked || enter) && !app.aris_busy {
+                                    let prompt = app.aris_draft.trim().to_string();
+                                    if !prompt.is_empty() {
+                                        *send_prompt = Some(prompt);
+                                        app.aris_draft.clear();
+                                        resp.request_focus();
+                                    }
+                                }
+                            });
+                        })
+                        .response;
+
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(comp_resp.rect.min.x, comp_resp.rect.min.y),
+                            egui::pos2(comp_resp.rect.max.x, comp_resp.rect.min.y),
+                        ],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
+
+                    // Messages ScrollArea occupying exact remaining height
+                    let scroll_h = ui.available_height().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, scroll_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("aris_msgs")
+                                .auto_shrink([false, false])
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    egui::Frame::none()
+                                        .inner_margin(egui::Margin::symmetric(22.0, 16.0))
+                                        .show(ui, |ui| {
+                                            let row_w = (width - 52.0).max(180.0);
+                                            ui.set_width(row_w);
+
+                                            if app.aris_messages.is_empty() && !app.aris_busy {
+                                                ui.add_space((scroll_h * 0.14).max(16.0));
+                                                ui.vertical_centered(|ui| {
+                                                    let (hero_r, _) = ui.allocate_exact_size(
+                                                        egui::vec2(54.0, 54.0),
+                                                        egui::Sense::hover(),
+                                                    );
+                                                    paint_ambient_glow(
+                                                        ui.painter(),
+                                                        hero_r.center(),
+                                                        34.0,
+                                                        p.accent_primary,
+                                                    );
+                                                    ui.painter().rect_filled(
+                                                        hero_r,
+                                                        Rounding::same(14.0),
+                                                        p.bg_elevated,
+                                                    );
+                                                    ui.painter().rect_stroke(
+                                                        hero_r,
+                                                        Rounding::same(14.0),
+                                                        Stroke::new(
+                                                            1.2_f32,
+                                                            p.accent_primary.gamma_multiply(0.5),
+                                                        ),
+                                                    );
+                                                    draw_nav_icon(
+                                                        ui.painter(),
+                                                        hero_r.shrink(11.0),
+                                                        NavIcon::Aris,
+                                                        p.accent_primary,
+                                                    );
+                                                    ui.add_space(12.0);
+                                                    ui.label(
+                                                        egui::RichText::new("¿En qué te ayudo hoy?")
+                                                            .heading()
+                                                            .strong(),
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "Elige un modo de razonamiento arriba o empieza con una idea:",
+                                                        )
+                                                        .color(p.text_secondary),
+                                                    );
+                                                    ui.add_space(14.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        for suggestion in [
+                                                            "Explica la arquitectura paso a paso",
+                                                            "Ayúdame a redactar un anuncio claro",
+                                                            "Dame ideas prácticas para hoy",
+                                                        ] {
+                                                            if secondary_button(ui, p, suggestion)
+                                                                .clicked()
+                                                            {
+                                                                *send_prompt =
+                                                                    Some(suggestion.to_string());
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                                return;
+                                            }
+
+                                            let body_font =
+                                                egui::TextStyle::Body.resolve(ui.style());
+                                            let max_bubble_w =
+                                                (row_w * 0.74).clamp(200.0, 620.0);
+
+                                            for m in &app.aris_messages {
+                                                let is_user = m.role == "user";
+                                                let galley = ui.fonts(|f| {
+                                                    f.layout(
+                                                        m.content.clone(),
+                                                        body_font.clone(),
+                                                        p.text_primary,
+                                                        (max_bubble_w - 28.0).max(120.0),
+                                                    )
+                                                });
+                                                let header_min_w = if is_user {
+                                                    130.0
+                                                } else if m.model.is_some() {
+                                                    230.0
+                                                } else {
+                                                    150.0
+                                                };
+                                                let desired_w = (galley.size().x + 30.0)
+                                                    .max(header_min_w)
+                                                    .min(max_bubble_w);
+
+                                                let bubble_round = Rounding {
+                                                    nw: 15.0,
+                                                    ne: 15.0,
+                                                    sw: if is_user { 15.0 } else { 4.0 },
+                                                    se: if is_user { 4.0 } else { 15.0 },
+                                                };
+                                                let fill = if is_user {
+                                                    p.accent_primary.gamma_multiply(0.14)
+                                                } else {
+                                                    p.bg_elevated
+                                                };
+                                                let stroke_c = if is_user {
+                                                    p.accent_primary.gamma_multiply(0.36)
+                                                } else {
+                                                    p.border_subtle
+                                                };
+
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                                    if is_user {
+                                                        ui.add_space(
+                                                            (row_w - desired_w).max(0.0),
+                                                        );
+                                                    }
+                                                    egui::Frame::none()
+                                                        .fill(fill)
+                                                        .stroke(Stroke::new(1.0_f32, stroke_c))
+                                                        .rounding(bubble_round)
+                                                        .inner_margin(egui::Margin::symmetric(
+                                                            14.0, 10.0,
+                                                        ))
+                                                        .show(ui, |ui| {
+                                                            let inner_w =
+                                                                (desired_w - 28.0).max(80.0);
+                                                            ui.vertical(|ui| {
+                                                                ui.set_width(inner_w);
+                                                                ui.set_max_width(inner_w);
+                                                                ui.spacing_mut().item_spacing =
+                                                                    egui::vec2(6.0, 5.0);
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    if !is_user {
+                                                                        let (sp_r, _) = ui
+                                                                            .allocate_exact_size(
+                                                                                egui::vec2(
+                                                                                    13.0, 13.0,
+                                                                                ),
+                                                                                egui::Sense::hover(),
+                                                                            );
+                                                                        draw_nav_icon(
+                                                                            ui.painter(),
+                                                                            sp_r,
+                                                                            NavIcon::Aris,
+                                                                            p.accent_primary,
+                                                                        );
+                                                                    }
+                                                                    ui.label(
+                                                                        egui::RichText::new(
+                                                                            if is_user {
+                                                                                "Tú"
+                                                                            } else {
+                                                                                "Aris"
+                                                                            },
+                                                                        )
+                                                                        .strong()
+                                                                        .small()
+                                                                        .color(if is_user {
+                                                                            p.accent_primary
+                                                                        } else {
+                                                                            p.accent_secondary
+                                                                        }),
+                                                                    );
+                                                                    if let Some(model) = &m.model {
+                                                                        badge_pill(
+                                                                            ui,
+                                                                            model,
+                                                                            p.bg_base,
+                                                                            p.text_muted,
+                                                                        );
+                                                                    }
+                                                                    ui.label(
+                                                                        egui::RichText::new(
+                                                                            &m.created_at,
+                                                                        )
+                                                                        .small()
+                                                                        .color(p.text_muted),
+                                                                    );
+                                                                });
+                                                                ui.label(galley);
+                                                            });
+                                                        });
+                                                });
+                                                ui.add_space(10.0);
+                                            }
+
+                                            if app.aris_busy {
+                                                egui::Frame::none()
+                                                    .fill(p.bg_elevated)
+                                                    .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                                                    .rounding(Rounding {
+                                                        nw: 15.0,
+                                                        ne: 15.0,
+                                                        sw: 4.0,
+                                                        se: 15.0,
+                                                    })
+                                                    .inner_margin(egui::Margin::symmetric(
+                                                        14.0, 10.0,
+                                                    ))
+                                                    .show(ui, |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            let (sp_r, _) = ui.allocate_exact_size(
+                                                                egui::vec2(14.0, 14.0),
+                                                                egui::Sense::hover(),
+                                                            );
+                                                            draw_nav_icon(
+                                                                ui.painter(),
+                                                                sp_r,
+                                                                NavIcon::Aris,
+                                                                p.accent_primary,
+                                                            );
+                                                            ui.label(
+                                                                egui::RichText::new(
+                                                                    "Aris está redactando…",
+                                                                )
+                                                                .italics()
+                                                                .color(p.accent_primary),
+                                                            );
+                                                        });
+                                                    });
+                                            }
+                                        });
+                                });
+                        },
+                    );
+                },
+            );
+        },
+    );
 }

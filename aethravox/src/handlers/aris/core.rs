@@ -188,6 +188,15 @@ pub(crate) async fn generate_single_completion(
     user_prompt: &str,
     channel_label: &str,
 ) -> Result<(String, String, String), String> {
+    let local_enabled = state
+        .db
+        .aris_get_config("local_enabled")
+        .await
+        .ok()
+        .flatten()
+        .map(|v| v.trim() != "0" && v.trim() != "false")
+        .unwrap_or(true);
+
     let ollama_url = state
         .db
         .aris_get_config("ollama_url")
@@ -202,17 +211,19 @@ pub(crate) async fn generate_single_completion(
         images: None,
     }];
 
-    if let Ok(mut stream) =
-        chat_stream_ollama(&ollama_url, "Aris", system_prompt, msgs.clone()).await
-    {
-        let mut out = String::new();
-        while let Some(chunk) = stream.next().await {
-            if let Ok(txt) = chunk {
-                out.push_str(&txt);
+    if local_enabled {
+        if let Ok(mut stream) =
+            chat_stream_ollama(&ollama_url, "Aris", system_prompt, msgs.clone()).await
+        {
+            let mut out = String::new();
+            while let Some(chunk) = stream.next().await {
+                if let Ok(txt) = chunk {
+                    out.push_str(&txt);
+                }
             }
-        }
-        if !out.trim().is_empty() {
-            return Ok((out, "Aris".to_string(), "ollama".to_string()));
+            if !out.trim().is_empty() {
+                return Ok((out, "Aris".to_string(), "ollama".to_string()));
+            }
         }
     }
 
