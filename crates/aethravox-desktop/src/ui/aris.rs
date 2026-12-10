@@ -54,7 +54,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     show_aris_pane(app, ui, p, shell_w, shell_h, true, &mut send_prompt);
                 }
             } else {
-                let left_w = (shell_w * 0.28).clamp(235.0, 290.0);
+                let left_w = (shell_w * 0.27).clamp(232.0, 286.0);
                 let right_w = (shell_w - left_w).max(260.0);
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 ui.horizontal(|ui| {
@@ -253,7 +253,19 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 app.aris_mode,
             );
         } else {
-            app.aris_error = Some("Crea o selecciona un chat de Aris primero.".into());
+            // Auto-create chat and send immediately once created
+            let auto_title: String = prompt.chars().take(42).collect();
+            app.aris_busy = true;
+            app.aris_error = None;
+            app.aris_pending_prompt = Some(prompt);
+            spawn_aris_create_chat(
+                &app.rt,
+                app.tx.clone(),
+                ctx,
+                app.server_url.clone(),
+                app.token.clone(),
+                Some(auto_title),
+            );
         }
     }
 }
@@ -288,12 +300,15 @@ fn show_aris_list(
         .rounding(rounding)
         .inner_margin(egui::Margin::same(14.0))
         .show(ui, |ui| {
-            ui.set_min_size(egui::vec2((width - 28.0).max(160.0), (height - 28.0).max(180.0)));
-            ui.set_max_width((width - 28.0).max(160.0));
-            ui.set_max_height((height - 28.0).max(180.0));
+            let inner_w = (width - 28.0).max(160.0);
+            let inner_h = (height - 28.0).max(180.0);
+            ui.set_min_size(egui::vec2(inner_w, inner_h));
+            ui.set_max_width(inner_w);
+            ui.set_max_height(inner_h);
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
             ui.horizontal(|ui| {
+                ui.set_width(inner_w);
                 let (ico_r, _) =
                     ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
                 ui.painter().rect_filled(
@@ -304,6 +319,7 @@ fn show_aris_list(
                 draw_nav_icon(ui.painter(), ico_r.shrink(5.0), NavIcon::Aris, p.accent_primary);
                 ui.label(egui::RichText::new("Aris").heading().strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if ui
                         .add(
                             egui::Button::new(
@@ -341,33 +357,33 @@ fn show_aris_list(
                 });
             });
 
-            ui.add_space(2.0);
             let sep_y = ui.cursor().min.y;
             let sep_x0 = ui.cursor().min.x;
             ui.painter().line_segment(
                 [
                     egui::pos2(sep_x0, sep_y),
-                    egui::pos2(sep_x0 + ui.available_width(), sep_y),
+                    egui::pos2(sep_x0 + inner_w, sep_y),
                 ],
                 Stroke::new(1.0_f32, p.border_subtle),
             );
-            ui.add_space(6.0);
+            ui.add_space(4.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("aris_chat_list")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if app.aris_chats.is_empty() {
-                        ui.add_space(16.0);
+                        ui.add_space(12.0);
                         egui::Frame::none()
                             .fill(p.bg_surface)
                             .stroke(Stroke::new(1.0_f32, p.border_subtle))
                             .rounding(Rounding::same(10.0))
                             .inner_margin(egui::Margin::same(12.0))
                             .show(ui, |ui| {
+                                ui.set_width((inner_w - 24.0).max(100.0));
                                 ui.label(
                                     egui::RichText::new(
-                                        "Todavía no tienes chats con Aris. Pulsa \"+ Nuevo\" para empezar.",
+                                        "Todavía no tienes chats con Aris. Escribe abajo o pulsa \"+ Nuevo\".",
                                     )
                                     .small()
                                     .color(p.text_muted),
@@ -375,6 +391,9 @@ fn show_aris_list(
                             });
                         return;
                     }
+
+                    let row_inner_w = (inner_w - 24.0).max(110.0);
+                    let title_col_w = (row_inner_w - 48.0).max(70.0);
 
                     for c in &app.aris_chats {
                         let active = c.id == app.active_aris_chat_id;
@@ -392,73 +411,86 @@ fn show_aris_list(
                             .rounding(Rounding::same(10.0))
                             .inner_margin(egui::Margin::symmetric(10.0, 9.0))
                             .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("×")
+                                ui.set_width(row_inner_w);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(title_col_w, 32.0),
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            let title_rt = egui::RichText::new(&c.title).color(
+                                                if active {
+                                                    p.text_primary
+                                                } else {
+                                                    p.text_secondary
+                                                },
+                                            );
+                                            ui.add(
+                                                egui::Label::new(if active {
+                                                    title_rt.strong()
+                                                } else {
+                                                    title_rt
+                                                })
+                                                .truncate()
+                                                .selectable(false),
+                                            );
+                                            let sub = if c.pinned {
+                                                format!("Fijado · {}", c.updated_at)
+                                            } else {
+                                                c.updated_at.clone()
+                                            };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(sub)
+                                                        .small()
                                                         .color(p.text_muted),
                                                 )
-                                                .min_size(egui::vec2(20.0, 20.0))
-                                                .frame(false),
+                                                .truncate()
+                                                .selectable(false),
+                                            );
+                                        },
+                                    );
+
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(if c.pinned {
+                                                    "★"
+                                                } else {
+                                                    "☆"
+                                                })
+                                                .color(if c.pinned {
+                                                    p.accent_primary
+                                                } else {
+                                                    p.text_muted
+                                                }),
                                             )
-                                            .on_hover_text("Eliminar chat")
-                                            .clicked()
-                                        {
-                                            *delete_chat = Some(c.id);
-                                            acted = true;
-                                        }
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new(if c.pinned {
-                                                        "★"
-                                                    } else {
-                                                        "☆"
-                                                    })
-                                                    .color(if c.pinned {
-                                                        p.accent_primary
-                                                    } else {
-                                                        p.text_muted
-                                                    }),
-                                                )
-                                                .min_size(egui::vec2(20.0, 20.0))
-                                                .frame(false),
+                                            .min_size(egui::vec2(20.0, 24.0))
+                                            .frame(false),
+                                        )
+                                        .on_hover_text(if c.pinned { "Desfijar" } else { "Fijar" })
+                                        .clicked()
+                                    {
+                                        *pin_chat = Some(c.id);
+                                        acted = true;
+                                    }
+
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new("×").color(p.text_muted),
                                             )
-                                            .on_hover_text(if c.pinned {
-                                                "Desfijar"
-                                            } else {
-                                                "Fijar"
-                                            })
-                                            .clicked()
-                                        {
-                                            *pin_chat = Some(c.id);
-                                            acted = true;
-                                        }
-                                        ui.with_layout(
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                let title_rt = egui::RichText::new(&c.title)
-                                                    .color(if active {
-                                                        p.text_primary
-                                                    } else {
-                                                        p.text_secondary
-                                                    });
-                                                ui.add(
-                                                    egui::Label::new(if active {
-                                                        title_rt.strong()
-                                                    } else {
-                                                        title_rt
-                                                    })
-                                                    .truncate(),
-                                                );
-                                            },
-                                        );
-                                    },
-                                );
+                                            .min_size(egui::vec2(20.0, 24.0))
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("Eliminar chat")
+                                        .clicked()
+                                    {
+                                        *delete_chat = Some(c.id);
+                                        acted = true;
+                                    }
+                                });
                             });
 
                         let row_resp = fr.response.interact(egui::Sense::click());
@@ -478,14 +510,87 @@ fn show_aris_list(
                         if active {
                             let r = row_resp.rect;
                             let bar = egui::Rect::from_min_size(
-                                egui::pos2(r.min.x + 2.0, r.min.y + 7.0),
-                                egui::vec2(3.0, (r.height() - 14.0).max(8.0)),
+                                egui::pos2(r.min.x + 2.0, r.min.y + 8.0),
+                                egui::vec2(3.0, (r.height() - 16.0).max(8.0)),
                             );
                             ui.painter().rect_filled(bar, Rounding::same(2.0), p.accent_primary);
                         }
                         ui.add_space(4.0);
                     }
                 });
+        });
+}
+
+fn show_aris_header_identity(
+    app: &mut AethravoxApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    show_back: bool,
+) {
+    if show_back && secondary_button(ui, p, "← Chats").clicked() {
+        app.mobile_detail_open = false;
+    }
+    let (ico_r, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+    ui.painter().rect_filled(
+        ico_r,
+        Rounding::same(9.0),
+        p.accent_primary.gamma_multiply(0.15),
+    );
+    ui.painter().rect_stroke(
+        ico_r,
+        Rounding::same(9.0),
+        Stroke::new(1.0_f32, p.accent_primary.gamma_multiply(0.35)),
+    );
+    draw_nav_icon(
+        ui.painter(),
+        ico_r.shrink(6.0),
+        NavIcon::Aris,
+        p.accent_primary,
+    );
+
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Aris").strong().size(15.5));
+            let (dot_r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            let dot_col = if app.offline_mode || app.token.is_none() {
+                p.accent_secondary
+            } else {
+                p.success
+            };
+            ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
+        });
+        let sub = if app.offline_mode || app.token.is_none() {
+            "Modo demo local".to_string()
+        } else {
+            format!(
+                "Créditos hoy: {}/{}",
+                app.aris_credits.remaining, app.aris_credits.daily_limit
+            )
+        };
+        ui.label(egui::RichText::new(sub).small().color(p.text_muted));
+    });
+}
+
+fn show_aris_mode_selector(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
+    egui::Frame::none()
+        .fill(p.bg_base)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+        .rounding(Rounding::same(9.0))
+        .inner_margin(egui::Margin::same(3.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                for mode in [
+                    ArisMode::Instantaneo,
+                    ArisMode::Rapido,
+                    ArisMode::Pensando,
+                ] {
+                    if segmented_tab(ui, p, app.aris_mode == mode, mode.label()).clicked() {
+                        app.aris_mode = mode;
+                    }
+                }
+            });
         });
 }
 
@@ -507,90 +612,31 @@ fn show_aris_pane(
             ui.set_max_height(height);
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
 
-            // 1) Top header bar
+            // 1) Top header bar (single row on desktop, two clean rows on narrow mobile)
+            let hdr_inner_w = (width - 40.0).max(120.0);
             let hdr_resp = egui::Frame::none()
                 .inner_margin(egui::Margin::symmetric(20.0, 12.0))
                 .show(ui, |ui| {
-                    ui.set_width((width - 40.0).max(120.0));
-                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if show_back && secondary_button(ui, p, "← Chats").clicked() {
-                            app.mobile_detail_open = false;
-                        }
-                        let (ico_r, _) =
-                            ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
-                        ui.painter().rect_filled(
-                            ico_r,
-                            Rounding::same(8.0),
-                            p.accent_primary.gamma_multiply(0.15),
-                        );
-                        ui.painter().rect_stroke(
-                            ico_r,
-                            Rounding::same(8.0),
-                            Stroke::new(1.0_f32, p.accent_primary.gamma_multiply(0.35)),
-                        );
-                        draw_nav_icon(
-                            ui.painter(),
-                            ico_r.shrink(5.0),
-                            NavIcon::Aris,
-                            p.accent_primary,
-                        );
-
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("Aris Core").strong().size(15.5));
-                                let (dot_r, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 8.0),
-                                    egui::Sense::hover(),
-                                );
-                                let dot_col = if app.offline_mode || app.token.is_none() {
-                                    p.accent_secondary
-                                } else {
-                                    p.success
-                                };
-                                ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
-                            });
-                            let sub = if app.offline_mode || app.token.is_none() {
-                                "Modo demo local".to_string()
-                            } else {
-                                format!(
-                                    "Créditos hoy: {}/{}",
-                                    app.aris_credits.remaining, app.aris_credits.daily_limit
-                                )
-                            };
-                            ui.label(egui::RichText::new(sub).small().color(p.text_muted));
+                    ui.set_width(hdr_inner_w);
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                    if width >= 500.0 {
+                        ui.horizontal(|ui| {
+                            ui.set_width(hdr_inner_w);
+                            show_aris_header_identity(app, ui, p, show_back);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    show_aris_mode_selector(app, ui, p);
+                                },
+                            );
                         });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            egui::Frame::none()
-                                .fill(p.bg_base)
-                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                                .rounding(Rounding::same(9.0))
-                                .inner_margin(egui::Margin::same(3.0))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 3.0;
-                                        for mode in [
-                                            ArisMode::Instantaneo,
-                                            ArisMode::Rapido,
-                                            ArisMode::Pensando,
-                                        ] {
-                                            if segmented_tab(
-                                                ui,
-                                                p,
-                                                app.aris_mode == mode,
-                                                mode.label(),
-                                            )
-                                            .clicked()
-                                            {
-                                                app.aris_mode = mode;
-                                            }
-                                        }
-                                    });
-                                });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.set_width(hdr_inner_w);
+                            show_aris_header_identity(app, ui, p, show_back);
                         });
-                    });
+                        show_aris_mode_selector(app, ui, p);
+                    }
                 })
                 .response;
 
@@ -607,7 +653,7 @@ fn show_aris_pane(
                     .fill(p.danger.gamma_multiply(0.12))
                     .inner_margin(egui::Margin::symmetric(20.0, 8.0))
                     .show(ui, |ui| {
-                        ui.set_width((width - 40.0).max(120.0));
+                        ui.set_width(hdr_inner_w);
                         ui.label(egui::RichText::new(err).small().color(p.danger));
                     });
             }
@@ -633,7 +679,7 @@ fn show_aris_pane(
                         })
                         .inner_margin(egui::Margin::symmetric(20.0, 12.0))
                         .show(ui, |ui| {
-                            ui.set_width((width - 40.0).max(120.0));
+                            ui.set_width(hdr_inner_w);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let input_w = (ui.available_width() - 104.0).max(110.0);
@@ -771,6 +817,12 @@ fn show_aris_pane(
                                             let body_font =
                                                 egui::TextStyle::Body.resolve(ui.style());
                                             let mono_font = egui::FontId::monospace(12.5);
+                                            let pending_from_history = !app.aris_busy
+                                                && app
+                                                    .aris_messages
+                                                    .last()
+                                                    .map(|m| m.role == "user")
+                                                    .unwrap_or(false);
 
                                             for m in &app.aris_messages {
                                                 let is_user = m.role == "user";
@@ -799,9 +851,14 @@ fn show_aris_pane(
                                                 for seg in raw_segments {
                                                     match seg {
                                                         ArisSegment::Text(t) => {
+                                                            let clean = if is_user {
+                                                                t
+                                                            } else {
+                                                                format_aris_prose(&t)
+                                                            };
                                                             let g = ui.fonts(|f| {
                                                                 f.layout(
-                                                                    t,
+                                                                    clean,
                                                                     body_font.clone(),
                                                                     p.text_primary,
                                                                     text_wrap_w,
@@ -1061,7 +1118,7 @@ fn show_aris_pane(
                                                 ui.add_space(10.0);
                                             }
 
-                                            if app.aris_busy {
+                                            if app.aris_busy || pending_from_history {
                                                 egui::Frame::none()
                                                     .fill(p.bg_elevated)
                                                     .stroke(Stroke::new(1.0_f32, p.border_subtle))
@@ -1128,32 +1185,31 @@ fn parse_aris_segments(content: &str) -> Vec<ArisSegment> {
     let mut out = Vec::new();
     let mut rest = content;
     while let Some(start) = rest.find("```") {
-        let before = rest[..start].trim_matches('
-');
+        let before = rest[..start].trim_matches('\n');
         if !before.trim().is_empty() {
             out.push(ArisSegment::Text(before.to_string()));
         }
         let after_ticks = &rest[start + 3..];
-        let (lang, body_start) = match after_ticks.find('
-') {
+        let (lang, body_start) = match after_ticks.find('\n') {
             Some(nl) => (after_ticks[..nl].trim().to_string(), &after_ticks[nl + 1..]),
             None => (String::new(), after_ticks),
         };
         if let Some(end) = body_start.find("```") {
-            let code = body_start[..end].trim_end_matches(&['', '
-'][..]).to_string();
+            let code = body_start[..end]
+                .trim_end_matches(&['\r', '\n'][..])
+                .to_string();
             out.push(ArisSegment::Code { lang, code });
             rest = &body_start[end + 3..];
         } else {
-            let code = body_start.trim_end_matches(&['', '
-'][..]).to_string();
+            let code = body_start
+                .trim_end_matches(&['\r', '\n'][..])
+                .to_string();
             out.push(ArisSegment::Code { lang, code });
             rest = "";
             break;
         }
     }
-    let tail = rest.trim_matches('
-');
+    let tail = rest.trim_matches('\n');
     if !tail.trim().is_empty() || out.is_empty() {
         out.push(ArisSegment::Text(if tail.is_empty() {
             content.to_string()
@@ -1162,6 +1218,26 @@ fn parse_aris_segments(content: &str) -> Vec<ArisSegment> {
         }));
     }
     out
+}
+
+fn format_aris_prose(text: &str) -> String {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut line = raw.trim_end().to_string();
+        let trimmed = line.trim_start();
+        if let Some(h) = trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+        {
+            line = h.trim().to_string();
+        } else if let Some(b) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            line = format!("• {}", b.trim());
+        }
+        line = line.replace("**", "");
+        lines.push(line);
+    }
+    lines.join("\n")
 }
 
 fn aris_copy_button(ui: &mut egui::Ui, p: &Palette, is_copied: bool) -> egui::Response {

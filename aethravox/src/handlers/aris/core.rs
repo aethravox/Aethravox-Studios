@@ -35,6 +35,10 @@ pub struct PlaygroundGenPayload {
     pub prompt: String,
     #[serde(default)]
     pub current_html: String,
+    #[serde(default)]
+    pub current_css: String,
+    #[serde(default)]
+    pub current_js: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,22 +141,14 @@ pub async fn api_playground_generate(
             .into_response();
     }
 
-    let system_prompt = "Eres Aris, copiloto de código web en Aethravox Playground. \
-Responde ÚNICAMENTE con un objeto JSON válido con las claves exactas: \
-\"html\" (solo contenido dentro de <body>), \"css\", \"js\", \"note\" (breve resumen en español). \
-No uses fetch externos ni imports; código puro HTML/CSS/JS limpio y funcional.";
+    let (system_prompt, user_prompt) = build_playground_prompts(
+        prompt,
+        &payload.current_html,
+        &payload.current_css,
+        &payload.current_js,
+    );
 
-    let user_prompt = if payload.current_html.trim().is_empty() {
-        format!("Genera una experiencia web interactiva para Playground sobre: {}", prompt)
-    } else {
-        format!(
-            "Solicitud: {}\n\nHTML actual en el editor (mejora o reemplaza según corresponda):\n{}",
-            prompt,
-            payload.current_html.chars().take(1800).collect::<String>()
-        )
-    };
-
-    match generate_single_completion(&state, system_prompt, &user_prompt, "playground").await {
+    match generate_single_completion(&state, &system_prompt, &user_prompt, "playground").await {
         Ok((raw, _model, _provider)) => {
             let (html, css, js, note) = parse_playground_output(&raw, prompt);
             Json(PlaygroundGenResponse {
@@ -232,24 +228,129 @@ pub(crate) async fn generate_single_completion(
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn build_playground_prompts(
+    prompt: &str,
+    current_html: &str,
+    current_css: &str,
+    current_js: &str,
+) -> (String, String) {
+    let system_prompt = concat!(
+        "Eres Aris, ingeniera creativa senior de frontend web en Aethravox Playground.\n",
+        "Tu misión es convertir CUALQUIER petición —incluso si es corta, abierta o general (ej. \"un pong\", \"calculadora\", \"reproductor\", \"juego espacial\", \"dashboard\")— ",
+        "en una experiencia web COMPLETA, visualmente impactante, responsiva y 100% funcional desde el primer intento, tomando decisiones creativas completas sin pedir aclaraciones.\n\n",
+        "Estándares de calidad:\n",
+        "- Diseña una interfaz pulida (tema oscuro elegante por defecto salvo que pidan otro, buen contraste, tipografía limpia, animaciones CSS fluidas, controles claros).\n",
+        "- Si es un juego o simulación: implementa bucle completo con requestAnimationFrame, puntuación, reinicio, colisiones/física reales y controles de teclado + ratón/táctil.\n",
+        "- Si es una herramienta, visualizador o app: implementa estado real, interacción fluida, feedback inmediato, canvas/SVG o Web Audio API cuando enriquezca el resultado.\n",
+        "- Código 100% autocontenido en HTML/CSS/JS puro (sin imports ni fetch a APIs privadas).\n\n",
+        "Formato de salida OBLIGATORIO:\n",
+        "Responde ÚNICAMENTE con un objeto JSON válido (sin texto fuera del JSON) con las 4 claves exactas:\n",
+        "- \"html\": contenido HTML limpio que va dentro de <body> (sin <!DOCTYPE>, <html>, <head>, <body>, <style> ni <script>).\n",
+        "- \"css\": hoja de estilos CSS completa.\n",
+        "- \"js\": código JavaScript completo y listo para ejecutarse.\n",
+        "- \"note\": resumen breve en español de qué se construyó o actualizó."
+    )
+    .to_string();
+
+    let has_ctx = !current_html.trim().is_empty()
+        || !current_css.trim().is_empty()
+        || !current_js.trim().is_empty();
+
+    let user_prompt = if !has_ctx {
+        format!("Construye una experiencia web completa y lista para usar en Playground sobre: {prompt}")
+    } else {
+        let h: String = current_html.chars().take(6000).collect();
+        let c: String = current_css.chars().take(4500).collect();
+        let j: String = current_js.chars().take(6000).collect();
+        format!(
+            "Solicitud del usuario: {prompt}\n\nCódigo actual en Playground (conserva, mejora o reemplaza lo necesario manteniendo coherencia):\n[HTML]\n{h}\n\n[CSS]\n{c}\n\n[JS]\n{j}"
+        )
+    };
+    (system_prompt, user_prompt)
+}
+
+fn extract_tag_inner(html: &str, tag: &str) -> (String, String) {
+    let lower = html.to_ascii_lowercase();
+    let open = format!("<{}", tag);
+    let close = format!("</{}>", tag);
+    let mut extracted = Vec::new();
+    let mut cleaned = String::new();
+    let mut pos = 0usize;
+    while let Some(rel_start) = lower[pos..].find(&open) {
+        let start = pos + rel_start;
+        cleaned.push_str(&html[pos..start]);
+        if let Some(rel_gt) = html[start..].find('>') {
+            let content_start = start + rel_gt + 1;
+            if let Some(rel_end) = lower[content_start..].find(&close) {
+                let end = content_start + rel_end;
+                let inner = html[content_start..end].trim();
+                if !inner.is_empty() {
+                    extracted.push(inner.to_string());
+                }
+                pos = end + close.len();
+                continue;
+            }
+        }
+        cleaned.push_str(&html[start..]);
+        pos = html.len();
+        break;
+    }
+    if pos < html.len() {
+        cleaned.push_str(&html[pos..]);
+    }
+    (cleaned, extracted.join("\n\n"))
+}
+
+fn normalize_playground_parts(mut html: String, mut css: String, mut js: String) -> (String, String, String) {
+    if html.to_ascii_lowercase().contains("<style") {
+        let (clean_h, inline_css) = extract_tag_inner(&html, "style");
+        html = clean_h;
+        if css.trim().is_empty() && !inline_css.is_empty() {
+            css = inline_css;
+        }
+    }
+    if html.to_ascii_lowercase().contains("<script") {
+        let (clean_h, inline_js) = extract_tag_inner(&html, "script");
+        html = clean_h;
+        if js.trim().is_empty() && !inline_js.is_empty() {
+            js = inline_js;
+        }
+    }
+    let lower = html.to_ascii_lowercase();
+    if let Some(b_start) = lower.find("<body") {
+        if let Some(rel_gt) = html[b_start..].find('>') {
+            let inner_start = b_start + rel_gt + 1;
+            let inner_end = lower[inner_start..]
+                .find("</body>")
+                .map(|e| inner_start + e)
+                .unwrap_or(html.len());
+            html = html[inner_start..inner_end].trim().to_string();
+        }
+    }
+    (html.trim().to_string(), css.trim().to_string(), js.trim().to_string())
+}
+
 pub(crate) fn parse_playground_output(raw: &str, prompt: &str) -> (String, String, String, String) {
-    // 1) Intentar extraer JSON directo o dentro de ```json ... ```
     let trimmed = raw.trim();
-    let json_candidate = if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
-        if end > start {
-            Some(&trimmed[start..=end])
+    let fenced_json = extract_code_fence(trimmed, "json");
+    let json_candidate = fenced_json.as_deref().or_else(|| {
+        if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+            if end > start {
+                Some(&trimmed[start..=end])
+            } else {
+                None
+            }
         } else {
             None
         }
-    } else {
-        None
-    };
+    });
 
     if let Some(candidate) = json_candidate {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(candidate) {
-            let html = val["html"].as_str().unwrap_or("").trim().to_string();
-            let css = val["css"].as_str().unwrap_or("").trim().to_string();
-            let js = val["js"].as_str().unwrap_or("").trim().to_string();
+            let raw_html = val["html"].as_str().unwrap_or("").trim().to_string();
+            let raw_css = val["css"].as_str().unwrap_or("").trim().to_string();
+            let raw_js = val["js"].as_str().unwrap_or("").trim().to_string();
+            let (html, css, js) = normalize_playground_parts(raw_html, raw_css, raw_js);
             let note = val["note"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
@@ -262,12 +363,13 @@ pub(crate) fn parse_playground_output(raw: &str, prompt: &str) -> (String, Strin
     }
 
     // 2) Fallback: extraer bloques ```html / ```css / ```js
-    let html = extract_code_fence(raw, "html").unwrap_or_default();
-    let css = extract_code_fence(raw, "css").unwrap_or_default();
-    let js = extract_code_fence(raw, "js")
+    let raw_html = extract_code_fence(raw, "html").unwrap_or_default();
+    let raw_css = extract_code_fence(raw, "css").unwrap_or_default();
+    let raw_js = extract_code_fence(raw, "js")
         .or_else(|| extract_code_fence(raw, "javascript"))
         .unwrap_or_default();
 
+    let (html, css, js) = normalize_playground_parts(raw_html, raw_css, raw_js);
     if !html.is_empty() || !css.is_empty() || !js.is_empty() {
         return (
             html,
@@ -277,12 +379,25 @@ pub(crate) fn parse_playground_output(raw: &str, prompt: &str) -> (String, Strin
         );
     }
 
+    // 3) Si devolvió HTML crudo sin fences
+    if trimmed.contains('<') && trimmed.contains('>') {
+        let (h, c, j) = normalize_playground_parts(trimmed.to_string(), String::new(), String::new());
+        if !h.is_empty() || !c.is_empty() || !j.is_empty() {
+            return (
+                h,
+                c,
+                j,
+                "Código web extraído por Aris.".to_string(),
+            );
+        }
+    }
+
     fallback_playground_template(prompt)
 }
 
 fn extract_code_fence(text: &str, lang: &str) -> Option<String> {
     let marker = format!("```{}", lang);
-    let lower = text.to_lowercase();
+    let lower = text.to_ascii_lowercase();
     let start = lower.find(&marker)?;
     let after = &text[start + marker.len()..];
     let body_start = after.find('\n').map(|i| i + 1).unwrap_or(0);
@@ -309,7 +424,7 @@ pub(crate) fn fallback_playground_template(prompt: &str) -> (String, String, Str
 
 /// Detecta cuántos días solicita el usuario en su consulta de analítica.
 pub fn detect_requested_days(text: &str) -> i64 {
-    let lower = text.to_lowercase();
+    let lower = text.to_ascii_lowercase();
     if lower.contains("hoy") {
         return 1;
     }

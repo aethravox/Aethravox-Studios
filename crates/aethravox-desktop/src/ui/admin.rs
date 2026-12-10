@@ -165,7 +165,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             ] {
                 if ui.selectable_label(app.admin_tab == idx, label).clicked() {
                     app.admin_tab = idx;
-                    if idx == 3 && app.admin_ip_bans.is_none() {
+                    if idx == 0 && app.admin_roles.is_none() {
+                        fetch_roles = true;
+                    } else if idx == 3 && app.admin_ip_bans.is_none() {
                         fetch_ip_bans = true;
                     } else if idx == 4 && app.admin_config.is_none() {
                         fetch_config = true;
@@ -442,19 +444,28 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     );
                                 });
 
-                                let mut chosen = u.role.clone();
-                                egui::ComboBox::from_id_salt(("role_cb", u.id))
-                                    .selected_text(&chosen)
-                                    .show_ui(ui, |ui| {
-                                        for r in ["usuario", "staff", "admin", "owner"] {
-                                            if ui
-                                                .selectable_value(&mut chosen, r.to_string(), r)
-                                                .clicked()
-                                            {
-                                                role_change = Some((u.id, r.to_string()));
+                                if u.role == "owner" {
+                                    badge_pill(
+                                        ui,
+                                        "owner",
+                                        p.accent_primary.gamma_multiply(0.18),
+                                        p.accent_primary,
+                                    );
+                                } else {
+                                    let mut chosen = u.role.clone();
+                                    egui::ComboBox::from_id_salt(("role_cb", u.id))
+                                        .selected_text(&chosen)
+                                        .show_ui(ui, |ui| {
+                                            for r in ["usuario", "staff", "admin"] {
+                                                if ui
+                                                    .selectable_value(&mut chosen, r.to_string(), r)
+                                                    .clicked()
+                                                {
+                                                    role_change = Some((u.id, r.to_string()));
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                }
 
                                 if let Some(rp) = &roles_snapshot {
                                     let mut chosen_rid = 0_i64;

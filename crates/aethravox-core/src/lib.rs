@@ -561,6 +561,10 @@ pub struct VideoReactRequest {
 pub struct PlaygroundGenRequest {
     pub prompt: String,
     pub current_html: String,
+    #[serde(default)]
+    pub current_css: String,
+    #[serde(default)]
+    pub current_js: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -745,6 +745,39 @@ async function openChat(chatId, title) {
     }
     messagesDiv.scrollTop = messagesDiv.scrollHeight;
     await loadChats();
+
+    const loadedMsgs = data.messages || [];
+    if (loadedMsgs.length > 0 && loadedMsgs[loadedMsgs.length - 1].role === 'user' && !sending) {
+        const targetChatId = chatId;
+        let pendingRow = document.createElement('div');
+        pendingRow.className = 'aris-message aris';
+        pendingRow.id = 'aris-pending-poll';
+        pendingRow.innerHTML = '<div class="aris-avatar">'
+            + '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>'
+            + '</div><div class="aris-content"><div class="aris-msg-body"><span class="aris-typing">Aris está terminando su respuesta...</span></div></div>';
+        messagesDiv.appendChild(pendingRow);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+        (async () => {
+            for (let attempt = 0; attempt < 25; attempt++) {
+                await new Promise(r => setTimeout(r, 1500));
+                if (currentChatId !== targetChatId || sending) break;
+                try {
+                    const pr = await fetch('/api/aris/chats/' + targetChatId + '/messages');
+                    if (!pr.ok) break;
+                    const pd = await pr.json();
+                    const pmsgs = pd.messages || [];
+                    if (pmsgs.length > loadedMsgs.length && pmsgs[pmsgs.length - 1].role === 'aris') {
+                        if (currentChatId === targetChatId) {
+                            await openChat(targetChatId, document.getElementById('chat-title').textContent || title);
+                        }
+                        break;
+                    }
+                } catch (_) { break; }
+            }
+            document.getElementById('aris-pending-poll')?.remove();
+        })();
+    }
 }
 
 async function sendMessage() {

@@ -389,7 +389,7 @@ ${js}
             const res = await fetch('/api/aris/playground/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt: clean, current_html: editors.html.value })
+                body: JSON.stringify({ prompt: clean, current_html: editors.html.value, current_css: editors.css.value, current_js: editors.js.value })
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {

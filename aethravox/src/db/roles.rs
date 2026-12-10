@@ -220,16 +220,17 @@ impl Db {
             anyhow::bail!("no se puede asignar el rol owner");
         }
         let legacy_role = match role.role_key.as_str() {
-            "user" | "admin" | "staff" => role.role_key.clone(),
-            // Rol custom: derivar legacy según posición para no romper el
-            // código que lee users.role esperando un valor del enum viejo.
+            "usuario" | "user" => "usuario".to_string(),
+            "admin" | "staff" => role.role_key.clone(),
+            // Rol custom: derivar legacy según posición respetando el CHECK
+            // ('owner', 'admin', 'staff', 'usuario') de la tabla users.
             _ => {
                 if role.position >= 500 {
                     "admin".to_string()
                 } else if role.position >= 200 {
                     "staff".to_string()
                 } else {
-                    "user".to_string()
+                    "usuario".to_string()
                 }
             }
         };

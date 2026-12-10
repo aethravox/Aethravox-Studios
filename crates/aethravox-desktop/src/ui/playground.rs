@@ -239,6 +239,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 PlaygroundGenRequest {
                     prompt,
                     current_html: app.pg_html.clone(),
+                    current_css: app.pg_css.clone(),
+                    current_js: app.pg_js.clone(),
                 },
             );
         }

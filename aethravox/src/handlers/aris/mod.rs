@@ -827,9 +827,12 @@ pub async fn api_send_message(
     let mode_owned = mode.to_string();
     let level_owned = thinking_level.to_string();
 
-    // ---- Stream principal: Ollama → failover externo → error amable ----
-    let main_stream = async_stream::stream! {
-        yield Ok::<Event, Infallible>(Event::default().event("start").data(""));
+    // ---- Generación desacoplada en segundo plano + stream SSE al cliente ----
+    // Si el usuario cierra o navega fuera de la página antes de recibir la respuesta,
+    // la tarea en tokio::spawn continúa hasta guardar la respuesta de Aris en la BD.
+    let (evt_tx, mut evt_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    tokio::spawn(async move {
+        let _ = evt_tx.send(Event::default().event("start").data(""));
 
         let started_at = std::time::Instant::now();
         let mut full_response = String::new();
@@ -857,12 +860,12 @@ pub async fn api_send_message(
                             Ok(OllamaStreamItem::Thinking(t)) => {
                                 thinking_response.push_str(&t);
                                 let payload = serde_json::json!({ "text": t }).to_string();
-                                yield Ok::<Event, Infallible>(Event::default().event("thinking").data(payload));
+                                let _ = evt_tx.send(Event::default().event("thinking").data(payload));
                             }
                             Ok(OllamaStreamItem::Chunk(text)) => {
                                 full_response.push_str(&text);
                                 let payload = serde_json::json!({ "text": text }).to_string();
-                                yield Ok::<Event, Infallible>(Event::default().event("chunk").data(payload));
+                                let _ = evt_tx.send(Event::default().event("chunk").data(payload));
                             }
                             Err(e) => {
                                 tracing::warn!("Ollama stream error: {}", e);
@@ -901,12 +904,12 @@ pub async fn api_send_message(
                     used_model = model;
                     used_provider = provider;
                     let payload = serde_json::json!({ "text": &full_response }).to_string();
-                    yield Ok::<Event, Infallible>(Event::default().event("chunk").data(payload));
+                    let _ = evt_tx.send(Event::default().event("chunk").data(payload));
                 }
                 Err(e) => {
                     tracing::error!("Failover externo agotado: {}", e);
                     let msg = "Lo siento, no pude generar una respuesta en este momento. Intentá de nuevo en unos segundos.".to_string();
-                    yield Ok::<Event, Infallible>(Event::default().event("error").data(msg));
+                    let _ = evt_tx.send(Event::default().event("error").data(msg));
                     return;
                 }
             }
@@ -924,7 +927,7 @@ pub async fn api_send_message(
         })
         .to_string();
 
-        // 4) Guardar respuesta de Aris + purgar historial al límite
+        // 4) Guardar respuesta de Aris + purgar historial al límite (siempre, aunque el cliente se haya ido)
         let _ = crate::db::aris::add_aris_message_with_meta(
             &pool, chat_id, None, "aris", &final_response,
             Some(&used_model), Some(&used_provider), Some(&aris_meta_json),
@@ -932,7 +935,7 @@ pub async fn api_send_message(
         let _ = crate::db::aris::purge_aris_history(&pool, chat_id).await;
         let _ = crate::db::aris::touch_aris_chat(&pool, chat_id).await;
 
-        yield Ok::<Event, Infallible>(Event::default().event("done").data(serde_json::json!({
+        let _ = evt_tx.send(Event::default().event("done").data(serde_json::json!({
             "model": "Aris",
             "provider": "Aris",
             "final_text": final_response,
@@ -945,6 +948,12 @@ pub async fn api_send_message(
             "credits_used": credits_after.daily_used,
             "credits_limit": credits_after.daily_limit,
         }).to_string()));
+    });
+
+    let main_stream = async_stream::stream! {
+        while let Some(ev) = evt_rx.recv().await {
+            yield Ok::<Event, Infallible>(ev);
+        }
     };
 
     Sse::new(main_stream).keep_alive(KeepAlive::default()).into_response()

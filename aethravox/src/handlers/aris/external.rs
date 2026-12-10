@@ -382,7 +382,7 @@ async fn call_gemini(
             "parts": [{ "text": system_prompt }]
         },
         "contents": contents,
-        "generationConfig": { "temperature": 0.7 }
+        "generationConfig": { "temperature": 0.75, "maxOutputTokens": 8192 }
     });
 
     let res = client.post(&url).json(&body).send().await
@@ -432,7 +432,7 @@ async fn call_anthropic(
 
     let body = serde_json::json!({
         "model": model,
-        "max_tokens": 2048,
+        "max_tokens": 8192,
         "system": system_prompt,
         "messages": api_messages,
     });

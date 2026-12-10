@@ -1333,64 +1333,82 @@ async fn aris_send_message(
         .flatten()
         .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
 
-    let mut full_response = String::new();
-    let mut used_model = String::from("Aris");
-    let mut used_provider = String::from("ollama");
+    let bg_state = state.clone();
+    let bg_user = user.clone();
+    let bg_lanes = lanes.clone();
+    let bg_chat_title = chat.title.clone();
+    let bg_mode = mode.to_string();
+    let bg_level = thinking_level.to_string();
 
-    if local_enabled {
-        if let Ok(mut stream) = chat_stream_ollama_opts(
-            &ollama_url,
-            "Aris",
-            &system_prompt,
-            ollama_messages.clone(),
-            think,
-            mode,
-            thinking_level,
-        )
-        .await
-        {
-            while let Some(item) = stream.next().await {
-                if let Ok(OllamaStreamItem::Chunk(t)) = item {
-                    full_response.push_str(&t);
+    let bg_task = tokio::spawn(async move {
+        let mut full_response = String::new();
+        let mut used_model = String::from("Aris");
+        let mut used_provider = String::from("ollama");
+
+        if local_enabled {
+            if let Ok(mut stream) = chat_stream_ollama_opts(
+                &ollama_url,
+                "Aris",
+                &system_prompt,
+                ollama_messages.clone(),
+                think,
+                &bg_mode,
+                &bg_level,
+            )
+            .await
+            {
+                while let Some(item) = stream.next().await {
+                    if let Ok(OllamaStreamItem::Chunk(t)) = item {
+                        full_response.push_str(&t);
+                    }
                 }
             }
         }
-    }
 
-    if full_response.trim().is_empty() {
-        match chat_with_failover(&state.db.pool, &ollama_messages, &system_prompt, &chat.title)
+        if full_response.trim().is_empty() {
+            match chat_with_failover(
+                &bg_state.db.pool,
+                &ollama_messages,
+                &system_prompt,
+                &bg_chat_title,
+            )
             .await
-        {
-            Ok((text, model, provider)) => {
-                full_response = text;
-                used_model = model;
-                used_provider = provider;
-            }
-            Err(e) => {
-                return json_err(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    format!("Aris no pudo responder ahora: {e}"),
-                );
+            {
+                Ok((text, model, provider)) => {
+                    full_response = text;
+                    used_model = model;
+                    used_provider = provider;
+                }
+                Err(e) => {
+                    return Err(format!("Aris no pudo responder ahora: {e}"));
+                }
             }
         }
-    }
 
-    let final_response =
-        process_aris_core_actions(&state, &user, &lanes, &full_response).await;
-    let asst_msg_id = crate::db::aris::add_aris_message_with_meta(
-        &state.db.pool,
-        chat_id,
-        None,
-        "aris",
-        &final_response,
-        Some(&used_model),
-        Some(&used_provider),
-        None,
-    )
-    .await
-    .unwrap_or(0);
-    let _ = crate::db::aris::purge_aris_history(&state.db.pool, chat_id).await;
-    let _ = crate::db::aris::touch_aris_chat(&state.db.pool, chat_id).await;
+        let final_response =
+            process_aris_core_actions(&bg_state, &bg_user, &bg_lanes, &full_response).await;
+        let asst_msg_id = crate::db::aris::add_aris_message_with_meta(
+            &bg_state.db.pool,
+            chat_id,
+            None,
+            "aris",
+            &final_response,
+            Some(&used_model),
+            Some(&used_provider),
+            None,
+        )
+        .await
+        .unwrap_or(0);
+        let _ = crate::db::aris::purge_aris_history(&bg_state.db.pool, chat_id).await;
+        let _ = crate::db::aris::touch_aris_chat(&bg_state.db.pool, chat_id).await;
+        Ok((asst_msg_id, final_response))
+    });
+
+    let (asst_msg_id, final_response) = match bg_task.await {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(msg)) => return json_err(StatusCode::SERVICE_UNAVAILABLE, msg),
+        Err(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "Error interno de Aris."),
+    };
 
     let now_str = chrono::Utc::now().format("%H:%M").to_string();
     Json(ArisSendResponse {
@@ -1439,19 +1457,14 @@ async fn aris_playground_generate(
             "Describe qué quieres construir en Playground.",
         );
     }
-    let system_prompt = "Eres Aris, copiloto de código web en Aethravox Playground. \
-Responde ÚNICAMENTE con un objeto JSON válido con las claves exactas: \
-\"html\" (solo contenido dentro de <body>), \"css\", \"js\", \"note\" (breve resumen en español).";
-    let user_prompt = if req.current_html.trim().is_empty() {
-        format!("Genera una experiencia web interactiva para Playground sobre: {prompt}")
-    } else {
-        format!(
-            "Solicitud: {prompt}\n\nHTML actual:\n{}",
-            req.current_html.chars().take(1800).collect::<String>()
-        )
-    };
+    let (system_prompt, user_prompt) = crate::handlers::aris::core::build_playground_prompts(
+        prompt,
+        &req.current_html,
+        &req.current_css,
+        &req.current_js,
+    );
 
-    match generate_single_completion(&state, system_prompt, &user_prompt, "playground").await {
+    match generate_single_completion(&state, &system_prompt, &user_prompt, "playground").await {
         Ok((raw, _model, _provider)) => {
             let (html, css, js, note) = parse_playground_output(&raw, prompt);
             Json(PlaygroundGenResult {
@@ -2833,24 +2846,59 @@ async fn admin_set_role(
         Ok(u) => u,
         Err(resp) => return resp,
     };
-    if !is_role(&req.role) {
+    let req_role = if req.role == "user" {
+        "usuario"
+    } else {
+        req.role.as_str()
+    };
+    if !is_role(req_role) {
         return json_err(StatusCode::BAD_REQUEST, "Rol inválido.");
     }
     let Some(target) = state.db.find_user_by_id(id).await.ok().flatten() else {
         return json_err(StatusCode::NOT_FOUND, "Usuario no encontrado.");
     };
-    if !state.db.user_has_perm(&actor, "users.role.change").await
-        || !actor.can_act_on(&target, ActionOnUser::ChangeRole)
-    {
+    if !state.db.user_has_perm(&actor, "users.role.change").await {
         return json_err(StatusCode::FORBIDDEN, "No autorizado.");
     }
-    let _ = state.db.set_user_role(id, &req.role).await;
+    if target.id == actor.id && target.role == "owner" && req_role != "owner" {
+        return json_err(StatusCode::FORBIDDEN, "No puedes quitarte el rol Owner.");
+    }
+    if req_role == "owner" && actor.role != "owner" {
+        return json_err(StatusCode::FORBIDDEN, "Solo el Owner puede asignar Owner.");
+    }
+    if actor.role != "owner" {
+        let actor_rid = match actor.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&actor.role).await.ok().flatten(),
+        };
+        let target_rid = match target.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&target.role).await.ok().flatten(),
+        };
+        let allowed = match (actor_rid, target_rid) {
+            (Some(ar_id), Some(tr_id)) => {
+                match (state.db.get_role(ar_id).await, state.db.get_role(tr_id).await) {
+                    (Ok(Some(ar)), Ok(Some(tr))) => {
+                        crate::handlers::roles::can_act_on_role(&actor, &ar, &target, &tr)
+                    }
+                    _ => actor.can_act_on(&target, ActionOnUser::ChangeRole),
+                }
+            }
+            _ => actor.can_act_on(&target, ActionOnUser::ChangeRole),
+        };
+        if !allowed {
+            return json_err(StatusCode::FORBIDDEN, "No autorizado.");
+        }
+    }
+    if let Err(e) = state.db.set_user_role(id, req_role).await {
+        return json_err(StatusCode::BAD_REQUEST, format!("Error cambiando rol: {e}"));
+    }
     let _ = state
         .db
         .audit(
             Some(actor.id),
             "role_change",
-            Some(&format!("{} -> {} (id={id})", target.username, req.role)),
+            Some(&format!("{} -> {} (id={id})", target.username, req_role)),
             None,
         )
         .await;
@@ -5085,19 +5133,32 @@ async fn admin_assign_role_id(
     if target.role == "owner" {
         return json_err(StatusCode::FORBIDDEN, "No puedes cambiar el rol del Owner.");
     }
-    if let (Some(ar_id), Some(tr_id)) = (actor.role_id, target.role_id) {
-        if let (Ok(Some(ar)), Ok(Some(tr))) =
-            (state.db.get_role(ar_id).await, state.db.get_role(tr_id).await)
-        {
-            if !crate::handlers::roles::can_act_on_role(&actor, &ar, &target, &tr) {
-                return json_err(
-                    StatusCode::FORBIDDEN,
-                    "Tu jerarquía no permite modificar este usuario.",
-                );
+    if actor.role != "owner" {
+        let actor_rid = match actor.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&actor.role).await.ok().flatten(),
+        };
+        let target_rid = match target.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&target.role).await.ok().flatten(),
+        };
+        let allowed = match (actor_rid, target_rid) {
+            (Some(ar_id), Some(tr_id)) => {
+                match (state.db.get_role(ar_id).await, state.db.get_role(tr_id).await) {
+                    (Ok(Some(ar)), Ok(Some(tr))) => {
+                        crate::handlers::roles::can_act_on_role(&actor, &ar, &target, &tr)
+                    }
+                    _ => actor.can_act_on(&target, ActionOnUser::ChangeRole),
+                }
             }
+            _ => actor.can_act_on(&target, ActionOnUser::ChangeRole),
+        };
+        if !allowed {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "Tu jerarquía no permite modificar este usuario.",
+            );
         }
-    } else if !actor.can_act_on(&target, ActionOnUser::ChangeRole) {
-        return json_err(StatusCode::FORBIDDEN, "No autorizado.");
     }
 
     let Some(new_role) = state.db.get_role(req.role_id).await.ok().flatten() else {

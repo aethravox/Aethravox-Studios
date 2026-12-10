@@ -158,6 +158,8 @@ pub struct AethravoxApp {
     pub aris_busy: bool,
     pub aris_error: Option<String>,
     pub aris_copied_key: Option<String>,
+    pub aris_pending_prompt: Option<String>,
+    pub aris_last_poll: Option<f64>,
 
     // Amigos state
     pub friends: FriendsPayload,
@@ -585,6 +587,8 @@ impl AethravoxApp {
             aris_busy: false,
             aris_error: None,
             aris_copied_key: None,
+            aris_pending_prompt: None,
+            aris_last_poll: None,
             friends: demo_friends(),
             friends_search_q: String::new(),
             friends_search_results: Vec::new(),
@@ -945,6 +949,16 @@ impl AethravoxApp {
                     self.server_url.clone(),
                     self.token.clone(),
                 );
+                if self.active_aris_chat_id > 0 {
+                    spawn_aris_messages(
+                        &self.rt,
+                        self.tx.clone(),
+                        ctx.clone(),
+                        self.server_url.clone(),
+                        self.token.clone(),
+                        self.active_aris_chat_id,
+                    );
+                }
             }
             Route::Chat if has_tok => {
                 spawn_fetch_conversations(
@@ -1068,6 +1082,15 @@ impl AethravoxApp {
                     self.server_url.clone(),
                     self.token.clone(),
                 );
+                if self.admin_roles.is_none() {
+                    spawn_admin_roles(
+                        &self.rt,
+                        self.tx.clone(),
+                        ctx.clone(),
+                        self.server_url.clone(),
+                        self.token.clone(),
+                    );
+                }
             }
             _ => {}
         }
@@ -1277,6 +1300,43 @@ impl AethravoxApp {
     }
 
     /// Sondeo periódico mientras la pantalla de chat está abierta (modo online).
+    fn aris_poll(&mut self, ctx: &egui::Context) {
+        if self.route != Route::Aris
+            || self.offline_mode
+            || self.token.is_none()
+            || self.active_aris_chat_id <= 0
+        {
+            self.aris_last_poll = None;
+            return;
+        }
+        let awaiting_reply = self.aris_busy
+            || self
+                .aris_messages
+                .last()
+                .map(|m| m.role == "user")
+                .unwrap_or(false);
+        if !awaiting_reply {
+            self.aris_last_poll = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let due = self
+            .aris_last_poll
+            .map(|t| (now - t) >= 2.0)
+            .unwrap_or(true);
+        if due {
+            self.aris_last_poll = Some(now);
+            spawn_aris_messages(
+                &self.rt,
+                self.tx.clone(),
+                ctx.clone(),
+                self.server_url.clone(),
+                self.token.clone(),
+                self.active_aris_chat_id,
+            );
+        }
+    }
+
     fn chat_poll(&mut self, ctx: &egui::Context) {
         if self.route != Route::Chat || self.offline_mode || self.token.is_none() {
             self.chat_last_poll = None;
@@ -1653,13 +1713,44 @@ impl AethravoxApp {
                             self.active_aris_chat_id = 0;
                             self.aris_messages.clear();
                         }
+                    } else if self.active_aris_chat_id > 0 {
+                        spawn_aris_messages(
+                            &self.rt,
+                            self.tx.clone(),
+                            ctx.clone(),
+                            self.server_url.clone(),
+                            self.token.clone(),
+                            self.active_aris_chat_id,
+                        );
                     }
                 }
                 ApiEvent::ArisChatCreated(chat) => {
                     self.aris_error = None;
-                    self.active_aris_chat_id = chat.id;
+                    let cid = chat.id;
+                    self.active_aris_chat_id = cid;
                     self.aris_chats.insert(0, chat);
                     self.aris_messages.clear();
+                    self.aris_copied_key = None;
+                    if let Some(prompt) = self.aris_pending_prompt.take() {
+                        self.aris_busy = true;
+                        self.aris_messages.push(ArisMessageDto {
+                            id: 1000,
+                            role: "user".into(),
+                            content: prompt.clone(),
+                            model: None,
+                            created_at: "Ahora".into(),
+                        });
+                        spawn_aris_send(
+                            &self.rt,
+                            self.tx.clone(),
+                            ctx.clone(),
+                            self.server_url.clone(),
+                            self.token.clone(),
+                            cid,
+                            prompt,
+                            self.aris_mode,
+                        );
+                    }
                 }
                 ApiEvent::ArisChatDeleted(cid) => {
                     self.aris_chats.retain(|c| c.id != cid);
@@ -1686,7 +1777,14 @@ impl AethravoxApp {
                 }
                 ApiEvent::ArisMessagesLoaded { chat_id, messages } => {
                     if chat_id == self.active_aris_chat_id {
+                        let last_is_assistant = messages
+                            .last()
+                            .map(|m| m.role != "user")
+                            .unwrap_or(false);
                         self.aris_messages = messages;
+                        if last_is_assistant {
+                            self.aris_busy = false;
+                        }
                     }
                 }
                 ApiEvent::ArisReplyOk { chat_id, res } => {
@@ -2314,6 +2412,7 @@ impl eframe::App for AethravoxApp {
             self.chat_open_conversation(ctx, pending_conv);
         }
         self.chat_poll(ctx);
+        self.aris_poll(ctx);
 
         let resolved = self.resolved_device(ctx);
         if resolved != self.last_applied_profile {

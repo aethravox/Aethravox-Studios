@@ -90,7 +90,7 @@ impl Db {
     pub async fn create_user(&self, username: &str, email: &str, password: &str) -> Result<i64> {
         let hash = hash_password(password)?;
         let res = sqlx::query(
-            "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'usuario')",
+            "INSERT INTO users (username, email, password_hash, role, role_id) VALUES (?, ?, ?, 'usuario', (SELECT id FROM roles WHERE role_key = 'usuario' LIMIT 1))",
         )
         .bind(username)
         .bind(email)
@@ -173,11 +173,15 @@ impl Db {
     }
 
     pub async fn set_user_role(&self, user_id: i64, new_role: &str) -> Result<()> {
-        sqlx::query("UPDATE users SET role = ? WHERE id = ?")
-            .bind(new_role)
-            .bind(user_id)
-            .execute(&self.pool)
-            .await?;
+        let normalized = if new_role == "user" { "usuario" } else { new_role };
+        sqlx::query(
+            "UPDATE users SET role = ?, role_id = COALESCE((SELECT id FROM roles WHERE role_key = ? LIMIT 1), role_id) WHERE id = ?",
+        )
+        .bind(normalized)
+        .bind(normalized)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

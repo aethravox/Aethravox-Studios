@@ -106,23 +106,29 @@ pub async fn assign_user_role(
         _ => return Redirect::to("/admin/users").into_response(),
     };
 
-    let actor_role = match actor.role_id {
-        Some(rid) => match state.db.get_role(rid).await {
-            Ok(Some(r)) => r,
-            _ => return Redirect::to("/admin/users").into_response(),
-        },
-        None => return Redirect::to("/admin/users").into_response(),
-    };
-    let target_role = match target.role_id {
-        Some(rid) => match state.db.get_role(rid).await {
-            Ok(Some(r)) => r,
-            _ => return Redirect::to("/admin/users").into_response(),
-        },
-        None => return Redirect::to("/admin/users").into_response(),
-    };
-
-    if !can_act_on_role(&actor, &actor_role, &target, &target_role) {
-        return Redirect::to("/admin/users").into_response();
+    if actor.role == "owner" {
+        if actor.id == target.id {
+            return Redirect::to("/admin/users?err=owner_self_demote").into_response();
+        }
+    } else {
+        let actor_rid = match actor.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&actor.role).await.ok().flatten(),
+        };
+        let target_rid = match target.role_id {
+            Some(rid) => Some(rid),
+            None => state.db.role_id_by_key(&target.role).await.ok().flatten(),
+        };
+        let allowed = match (actor_rid, target_rid) {
+            (Some(arid), Some(trid)) => match (state.db.get_role(arid).await, state.db.get_role(trid).await) {
+                (Ok(Some(ar)), Ok(Some(tr))) => can_act_on_role(&actor, &ar, &target, &tr),
+                _ => actor.can_act_on(&target, crate::models::ActionOnUser::ChangeRole),
+            },
+            _ => actor.can_act_on(&target, crate::models::ActionOnUser::ChangeRole),
+        };
+        if !allowed {
+            return Redirect::to("/admin/users?err=forbidden").into_response();
+        }
     }
 
     let role_id = form
@@ -133,10 +139,13 @@ pub async fn assign_user_role(
         .filter(|&i| i > 0);
     let role_id = match role_id {
         Some(rid) => rid,
-        None => return Redirect::to("/admin/users").into_response(),
+        None => return Redirect::to("/admin/users?err=bad_role").into_response(),
     };
 
-    let _ = state.db.assign_user_role(id, role_id).await;
+    if let Err(e) = state.db.assign_user_role(id, role_id).await {
+        tracing::error!("assign_user_role failed for user {} -> role {}: {}", id, role_id, e);
+        return Redirect::to("/admin/users?err=bad_role").into_response();
+    }
     let _ = state
         .db
         .audit(
@@ -146,9 +155,5 @@ pub async fn assign_user_role(
             None,
         )
         .await;
-    // Antes redirigía a /admin/users/{id}, pero esa ruta GET NO existe (solo
-    // está /admin/users, la lista). Caía al fallback de webs custom y parecía
-    // que "no se podía asignar el rol". La lista /admin/users sí existe y
-    // muestra el rol ya actualizado.
-    Redirect::to("/admin/users").into_response()
+    Redirect::to("/admin/users?ok=role").into_response()
 }
