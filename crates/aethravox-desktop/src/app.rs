@@ -17,7 +17,7 @@ use crate::api::{
     offline_demo_hub, spawn_admin_apis, spawn_admin_config_get, spawn_admin_docs_list,
     spawn_admin_downloads_list, spawn_admin_ip_bans, spawn_admin_overview, spawn_admin_roles,
     spawn_admin_titles, spawn_aexos_profiles, spawn_aris_chats,
-    spawn_aris_credits, spawn_aris_messages, spawn_community_detail, spawn_community_inviteable,
+    spawn_aris_credits, spawn_aris_messages, spawn_aris_send, spawn_community_detail, spawn_community_inviteable,
     spawn_fetch_communities, spawn_fetch_conversations, spawn_fetch_docs, spawn_fetch_downloads,
     spawn_fetch_emails, spawn_fetch_friends, spawn_fetch_hub, spawn_fetch_messages,
     demo_zlibs, spawn_fetch_profile, spawn_fetch_public_profile, spawn_fetch_tickets,
