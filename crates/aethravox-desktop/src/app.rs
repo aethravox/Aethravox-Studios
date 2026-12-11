@@ -4,7 +4,7 @@ use aethravox_core::{
     ArisChatDto, ArisCreditsDto, ArisMessageDto, ArisMode, ChatConversationDto, ChatGroupManageDto,
     ChatMessageDto, ChatMessageInfoDto, ColorMode, CommunityDetailDto, CommunityDto, DeviceProfile,
     DocumentDto, DownloadPlatformDto, EmailsPayload, FriendsPayload, HubPayload, LinkCodeDto, PlaygroundFileDto,
-    ProfilePayload, PublicProfileDto, SystemConfigDto, ThemeKind, TicketDetailDto, TicketDto,
+    ProfilePayload, PublicProfileDto, SystemConfigDto, ThemeKind, TicketDetailDto, TicketDto, TransmitRoomSummaryDto,
     UserIpHistoryDto, UserSearchDto, VideoDto, WebAppDto, ZLibAccountPayload, ZLibCreateTokenResponse, ZLibFileInput, ZLibPackageDetailDto, ZLibPackageDto,
 };
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use crate::api::{
     spawn_aris_credits, spawn_aris_messages, spawn_aris_send, spawn_community_detail, spawn_community_inviteable,
     spawn_fetch_communities, spawn_fetch_conversations, spawn_fetch_docs, spawn_fetch_downloads,
     spawn_fetch_emails, spawn_fetch_friends, spawn_fetch_hub, spawn_fetch_messages,
-    demo_zlibs, spawn_fetch_profile, spawn_fetch_public_profile, spawn_fetch_tickets,
+    demo_zlibs, spawn_fetch_profile, spawn_fetch_public_profile, spawn_fetch_tickets, spawn_fetch_transmit_rooms,
     spawn_fetch_videos, spawn_fetch_zlib_detail, spawn_fetch_zlibs_mine, spawn_fetch_zlibs_packages,
     spawn_logout, spawn_mark_read,
     spawn_save_theme, spawn_send_friend_request, spawn_send_message, spawn_start_dm,
@@ -34,6 +34,16 @@ use crate::pg_workspace::{
     default_rust_files, default_workspace_dir, CargoStatus, CommandRunnerHandle, PlaygroundMode,
 };
 use crate::ui;
+
+#[derive(Debug, Clone)]
+pub struct ActiveCallState {
+    pub call_id: String,
+    pub conversation_id: i64,
+    pub peer_name: String,
+    pub call_type: String,
+    pub status: String,
+    pub connected_at: Option<f64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -190,7 +200,11 @@ pub struct AethravoxApp {
     pub doc_preview_modal: Option<(i64, String, String, String)>,
     pub pending_deep_link: Option<crate::wasm_embed::DeepLinkTarget>,
     pub realtime_started: bool,
+    pub chat_ws_connected: bool,
+    pub chat_typing: Option<(i64, String, f64)>,
+    pub chat_last_typing_sent: Option<(i64, f64)>,
     pub incoming_call: Option<(String, i64, String, String)>,
+    pub active_call: Option<ActiveCallState>,
     pub downloads: Vec<DownloadPlatformDto>,
     pub downloads_error: Option<String>,
 
@@ -285,6 +299,18 @@ pub struct AethravoxApp {
 
     // Transmitir state
     pub transmit_room: String,
+    pub transmit_password: String,
+    pub transmit_source_screen: bool,
+    pub transmit_ws_connected: bool,
+    pub transmit_role: Option<String>,
+    pub transmit_active_room: Option<String>,
+    pub transmit_owner_display: String,
+    pub transmit_peers: Vec<(i64, String)>,
+    pub transmit_control_requests: Vec<(i64, String)>,
+    pub transmit_controller: Option<(i64, String)>,
+    pub transmit_rooms: Vec<TransmitRoomSummaryDto>,
+    pub transmit_status: String,
+    pub transmit_error: Option<String>,
 
     // Admin state
     pub admin_unlock_expires: Option<f64>,
@@ -634,7 +660,11 @@ impl AethravoxApp {
             doc_preview_modal: None,
             pending_deep_link: deep_link,
             realtime_started: false,
+            chat_ws_connected: false,
+            chat_typing: None,
+            chat_last_typing_sent: None,
             incoming_call: None,
+            active_call: None,
             downloads: demo_downloads(),
             downloads_error: None,
             tickets: demo_tickets(),
@@ -717,6 +747,18 @@ impl AethravoxApp {
             aexos_error: None,
             aexos_new_file_name: String::new(),
             transmit_room: "estudio-01".to_string(),
+            transmit_password: String::new(),
+            transmit_source_screen: true,
+            transmit_ws_connected: false,
+            transmit_role: None,
+            transmit_active_room: None,
+            transmit_owner_display: String::new(),
+            transmit_peers: Vec::new(),
+            transmit_control_requests: Vec::new(),
+            transmit_controller: None,
+            transmit_rooms: Vec::new(),
+            transmit_status: String::new(),
+            transmit_error: None,
             admin_unlock_expires: None,
             admin_unlock_password: String::new(),
             admin_unlock_busy: false,
@@ -1119,6 +1161,15 @@ impl AethravoxApp {
                     self.token.clone(),
                 );
             }
+            Route::Transmit if has_tok => {
+                spawn_fetch_transmit_rooms(
+                    &self.rt,
+                    self.tx.clone(),
+                    ctx.clone(),
+                    self.server_url.clone(),
+                    self.token.clone(),
+                );
+            }
             Route::Admin if has_tok => {
                 let now_s = ctx.input(|i| i.time);
                 if self.is_admin_unlocked(now_s) {
@@ -1209,7 +1260,20 @@ impl AethravoxApp {
         crate::notify::stop_realtime_listener();
         crate::wasm_embed::close_overlay();
         self.realtime_started = false;
+        self.chat_ws_connected = false;
+        self.chat_typing = None;
+        self.chat_last_typing_sent = None;
         self.incoming_call = None;
+        self.active_call = None;
+        crate::notify::stop_transmit_ws();
+        self.transmit_ws_connected = false;
+        self.transmit_role = None;
+        self.transmit_active_room = None;
+        self.transmit_peers.clear();
+        self.transmit_control_requests.clear();
+        self.transmit_controller = None;
+        self.transmit_status.clear();
+        self.transmit_error = None;
         self.admin_unlock_expires = None;
         self.admin_unlock_password.clear();
         self.admin_unlock_error = None;
@@ -1306,6 +1370,13 @@ impl AethravoxApp {
             self.token.clone(),
             conv_id,
         );
+        let _ = crate::notify::send_realtime_json(
+            serde_json::json!({
+                "type": "read",
+                "conversation_id": conv_id
+            })
+            .to_string(),
+        );
         spawn_mark_read(
             &self.rt,
             self.server_url.clone(),
@@ -1343,8 +1414,18 @@ impl AethravoxApp {
         if self.active_conv_id == 0 || self.chat_sending {
             return;
         }
-        self.chat_sending = true;
         self.chat_error = None;
+        let ws_payload = serde_json::json!({
+            "type": "message",
+            "conversation_id": self.active_conv_id,
+            "body": txt,
+        })
+        .to_string();
+        if crate::notify::send_realtime_json(ws_payload) {
+            self.chat_draft.clear();
+            return;
+        }
+        self.chat_sending = true;
         self.chat_pending = Some(txt.clone());
         self.chat_draft.clear();
         spawn_send_message(
@@ -1356,6 +1437,130 @@ impl AethravoxApp {
             self.active_conv_id,
             txt,
         );
+    }
+
+    pub fn launch_webrtc_call(
+        &mut self,
+        ctx: &egui::Context,
+        conv_id: i64,
+        peer_name: &str,
+        mode: &str,
+        role: &str,
+        call_id: Option<&str>,
+    ) {
+        if self.offline_mode || self.token.is_none() || conv_id <= 0 {
+            self.status_banner = Some("Conecta al servidor para realizar llamadas.".into());
+            return;
+        }
+        let tok = self.token.clone().unwrap_or_default();
+        let base = self.server_url.trim_end_matches('/');
+        let mut url = format!(
+            "{base}/rtc/call?token={}&conv_id={}&mode={}&role={}&name={}",
+            url_q(&tok),
+            conv_id,
+            url_q(mode),
+            url_q(role),
+            url_q(peer_name),
+        );
+        if let Some(cid) = call_id {
+            if !cid.trim().is_empty() {
+                url.push_str(&format!("&call_id={}", url_q(cid)));
+            }
+        }
+        let now_s = ctx.input(|i| i.time);
+        self.active_call = Some(ActiveCallState {
+            call_id: call_id.unwrap_or_default().to_string(),
+            conversation_id: conv_id,
+            peer_name: peer_name.to_string(),
+            call_type: mode.to_string(),
+            status: if role == "callee" {
+                "Conectando…".into()
+            } else {
+                "Llamando…".into()
+            },
+            connected_at: if role == "callee" { Some(now_s) } else { None },
+        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            let sub = match mode {
+                "voice" => "Llamada de voz WebRTC",
+                "screen" => "Llamada compartiendo pantalla",
+                _ => "Videollamada WebRTC",
+            };
+            crate::wasm_embed::open_rtc_iframe(&format!("📞 {peer_name}"), sub, &url);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+
+    pub fn hangup_active_call(&mut self) {
+        if let Some(call) = self.active_call.take() {
+            if !call.call_id.is_empty() {
+                let _ = crate::notify::send_realtime_json(
+                    serde_json::json!({
+                        "type": "call_end",
+                        "call_id": call.call_id,
+                        "conversation_id": call.conversation_id,
+                    })
+                    .to_string(),
+                );
+            }
+        }
+        crate::wasm_embed::close_overlay();
+    }
+
+    pub fn reject_incoming_call(&mut self) {
+        if let Some((call_id, conv_id, _, _)) = self.incoming_call.take() {
+            let _ = crate::notify::send_realtime_json(
+                serde_json::json!({
+                    "type": "call_reject",
+                    "call_id": call_id,
+                    "conversation_id": conv_id,
+                    "reason": "declined",
+                })
+                .to_string(),
+            );
+        }
+    }
+
+    pub fn launch_webrtc_transmit(
+        &mut self,
+        ctx: &egui::Context,
+        role: &str,
+        room: &str,
+        pass: &str,
+        source_screen: bool,
+    ) {
+        if self.offline_mode || self.token.is_none() {
+            self.transmit_error = Some("Conecta al servidor para transmitir pantalla.".into());
+            return;
+        }
+        let tok = self.token.clone().unwrap_or_default();
+        let base = self.server_url.trim_end_matches('/');
+        let src = if source_screen { "screen" } else { "camera" };
+        let url = format!(
+            "{base}/rtc/transmit?token={}&role={}&room={}&pass={}&source={}",
+            url_q(&tok),
+            url_q(role),
+            url_q(room),
+            url_q(pass),
+            src,
+        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let title = if role == "sender" {
+                format!("📺 Emitiendo: {room}")
+            } else {
+                format!("👁 Viendo: {room}")
+            };
+            crate::wasm_embed::open_rtc_iframe(&title, "Transmisión WebRTC P2P", &url);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
     }
 
     /// Sondeo periódico mientras la pantalla de chat está abierta (modo online).
@@ -1403,9 +1608,14 @@ impl AethravoxApp {
         }
 
         let now = ctx.input(|i| i.time);
+        let interval = if crate::notify::is_realtime_connected() {
+            25.0
+        } else {
+            3.0
+        };
         let due = self
             .chat_last_poll
-            .map(|t| (now - t) >= 3.0)
+            .map(|t| (now - t) >= interval)
             .unwrap_or(true);
 
         if due {
@@ -1639,6 +1849,18 @@ impl AethravoxApp {
                         );
                     }
                 }
+                ApiEvent::RealtimeWsConnected(on) => {
+                    self.chat_ws_connected = on;
+                }
+                ApiEvent::RealtimeTyping {
+                    conversation_id,
+                    sender_id: _,
+                    sender_name,
+                } => {
+                    let now_s = ctx.input(|i| i.time);
+                    self.chat_typing = Some((conversation_id, sender_name, now_s + 3.5));
+                }
+                ApiEvent::RealtimeUserStatus { .. } => {}
                 ApiEvent::RealtimeIncomingCall {
                     call_id,
                     conversation_id,
@@ -1646,6 +1868,55 @@ impl AethravoxApp {
                     call_type,
                 } => {
                     self.incoming_call = Some((call_id, conversation_id, from_name, call_type));
+                }
+                ApiEvent::RealtimeCallRinging {
+                    call_id,
+                    conversation_id,
+                } => {
+                    if let Some(c) = self.active_call.as_mut() {
+                        if c.conversation_id == conversation_id {
+                            c.call_id = call_id;
+                            c.status = "Sonando…".into();
+                        }
+                    }
+                }
+                ApiEvent::RealtimeCallAccepted {
+                    call_id,
+                    conversation_id,
+                } => {
+                    let now_s = ctx.input(|i| i.time);
+                    if let Some(c) = self.active_call.as_mut() {
+                        if c.conversation_id == conversation_id || c.call_id == call_id {
+                            c.call_id = call_id;
+                            c.status = "Conectado".into();
+                            if c.connected_at.is_none() {
+                                c.connected_at = Some(now_s);
+                            }
+                        }
+                    }
+                }
+                ApiEvent::RealtimeCallRejected {
+                    call_id,
+                    conversation_id: _,
+                    reason,
+                } => {
+                    if self
+                        .active_call
+                        .as_ref()
+                        .map(|c| c.call_id.is_empty() || c.call_id == call_id)
+                        .unwrap_or(false)
+                    {
+                        self.active_call = None;
+                    }
+                    self.status_banner = Some(match reason.as_str() {
+                        "busy" => "El usuario está ocupado en otra llamada.".into(),
+                        "no-media" => "El contacto no tiene micrófono/cámara.".into(),
+                        _ => "Llamada rechazada.".into(),
+                    });
+                }
+                ApiEvent::RealtimeCallUnavailable { .. } => {
+                    self.active_call = None;
+                    self.status_banner = Some("El contacto no está conectado.".into());
                 }
                 ApiEvent::RealtimeCallEnded { call_id } => {
                     if self
@@ -1656,6 +1927,83 @@ impl AethravoxApp {
                     {
                         self.incoming_call = None;
                     }
+                    if self
+                        .active_call
+                        .as_ref()
+                        .map(|c| call_id.is_empty() || c.call_id == call_id)
+                        .unwrap_or(false)
+                    {
+                        self.active_call = None;
+                        crate::wasm_embed::close_overlay();
+                    }
+                }
+                ApiEvent::RealtimeWsError(msg) => {
+                    self.chat_error = Some(msg);
+                }
+                ApiEvent::TransmitRoomsLoaded(rooms) => {
+                    self.transmit_rooms = rooms;
+                }
+                ApiEvent::TransmitWsConnected(on) => {
+                    self.transmit_ws_connected = on;
+                    if !on {
+                        self.transmit_active_room = None;
+                        self.transmit_role = None;
+                        self.transmit_peers.clear();
+                        self.transmit_control_requests.clear();
+                        self.transmit_controller = None;
+                    }
+                }
+                ApiEvent::TransmitRoomCreated { name } => {
+                    self.transmit_error = None;
+                    self.transmit_role = Some("sender".into());
+                    self.transmit_active_room = Some(name.clone());
+                    self.transmit_status = format!("Sala '{name}' activa — esperando espectadores");
+                }
+                ApiEvent::TransmitRoomJoined {
+                    name,
+                    owner_display,
+                } => {
+                    self.transmit_error = None;
+                    self.transmit_role = Some("receiver".into());
+                    self.transmit_active_room = Some(name.clone());
+                    self.transmit_owner_display = owner_display;
+                    self.transmit_status = format!("Conectado a la sala '{name}'");
+                }
+                ApiEvent::TransmitPeerJoined { peer_id, display } => {
+                    if !self.transmit_peers.iter().any(|(id, _)| *id == peer_id) {
+                        self.transmit_peers.push((peer_id, display));
+                    }
+                }
+                ApiEvent::TransmitPeerLeft { peer_id } => {
+                    self.transmit_peers.retain(|(id, _)| *id != peer_id);
+                    self.transmit_control_requests.retain(|(id, _)| *id != peer_id);
+                }
+                ApiEvent::TransmitRoomClosed { name } => {
+                    self.transmit_active_room = None;
+                    self.transmit_role = None;
+                    self.transmit_peers.clear();
+                    self.transmit_control_requests.clear();
+                    self.transmit_controller = None;
+                    self.transmit_status = format!("La sala '{name}' fue cerrada por el emisor.");
+                }
+                ApiEvent::TransmitControlRequested { peer_id, display } => {
+                    if !self
+                        .transmit_control_requests
+                        .iter()
+                        .any(|(id, _)| *id == peer_id)
+                    {
+                        self.transmit_control_requests.push((peer_id, display));
+                    }
+                }
+                ApiEvent::TransmitControllerChanged {
+                    controller_id,
+                    controller_display,
+                } => {
+                    self.transmit_controller =
+                        controller_id.map(|id| (id, controller_display));
+                }
+                ApiEvent::TransmitWsErr(err) => {
+                    self.transmit_error = Some(err);
                 }
                 ApiEvent::ChatRoomOpened(conv_id) => {
                     self.chat_last_poll = None;
@@ -2925,33 +3273,48 @@ impl eframe::App for AethravoxApp {
         // Llamada entrante urgente (tiempo real)
         if let Some((call_id, conv_id, from_name, call_type)) = self.incoming_call.clone() {
             let mut open = true;
+            let mut accept_call = false;
+            let mut reject_call = false;
             let mut open_chat = false;
-            let mut dismiss = false;
             let kind_label = if call_type == "video" {
                 "Videollamada entrante"
             } else {
                 "Llamada de voz entrante"
             };
             egui::Window::new(format!("📞 {kind_label}"))
-                .id(egui::Id::new(("incoming_call", call_id)))
+                .id(egui::Id::new(("incoming_call", call_id.clone())))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 22.0])
-                .max_width(380.0)
+                .max_width(420.0)
                 .show(ctx, |ui| {
                     ui.label(egui::RichText::new(format!("De: {from_name}")).strong().size(16.0));
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
-                        if primary_button(ui, &p, "💬 Ir al Chat").clicked() {
-                            open_chat = true;
+                        if primary_button(ui, &p, "✔ Contestar").clicked() {
+                            accept_call = true;
                         }
-                        if ui.button("Cerrar aviso").clicked() {
-                            dismiss = true;
+                        if secondary_button(ui, &p, "✖ Rechazar").clicked() {
+                            reject_call = true;
+                        }
+                        if ui.button("💬 Ir al Chat").clicked() {
+                            open_chat = true;
                         }
                     });
                 });
-            if open_chat {
+            if accept_call {
+                self.incoming_call = None;
+                if conv_id > 0 {
+                    self.active_conv_id = conv_id;
+                    self.navigate_to(ctx, Route::Chat);
+                    self.chat_open_conversation(ctx, conv_id);
+                    let mode = if call_type == "video" { "video" } else { "voice" };
+                    self.launch_webrtc_call(ctx, conv_id, &from_name, mode, "callee", Some(&call_id));
+                }
+            } else if reject_call || !open {
+                self.reject_incoming_call();
+            } else if open_chat {
                 self.incoming_call = None;
                 if conv_id > 0 {
                     self.active_conv_id = conv_id;
@@ -2960,8 +3323,6 @@ impl eframe::App for AethravoxApp {
                 } else {
                     self.navigate_to(ctx, Route::Chat);
                 }
-            } else if !open || dismiss {
-                self.incoming_call = None;
             }
         }
 
@@ -3016,4 +3377,19 @@ fn default_server_url() -> String {
         }
     }
     "https://aethravoxstudios.duckdns.org".to_string()
+}
+
+fn url_q(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
 }

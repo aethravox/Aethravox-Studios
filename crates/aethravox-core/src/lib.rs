@@ -1465,3 +1465,9 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransmitRoomSummaryDto {
+    pub name: String,
+    pub owner_display: String,
+    pub receiver_count: usize,
+}

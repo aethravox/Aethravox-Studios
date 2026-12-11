@@ -91,6 +91,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut media_action: Option<ChatMediaAction> = None;
     let mut view_profile_user: Option<String> = None;
     let mut open_media_url: Option<String> = None;
+    let mut start_call_mode: Option<(i64, String, &'static str)> = None;
+    let mut hangup_call = false;
 
     if app.active_conv_id != 0 {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -176,6 +178,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         &mut media_action,
                         &mut view_profile_user,
                         &mut open_media_url,
+                        &mut start_call_mode,
+                        &mut hangup_call,
                     );
                 }
             } else {
@@ -232,6 +236,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 &mut media_action,
                                 &mut view_profile_user,
                                 &mut open_media_url,
+                                &mut start_call_mode,
+                                &mut hangup_call,
                             );
                         },
                     );
@@ -241,6 +247,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     if let Some(url) = open_media_url {
         ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
+    if let Some((cid, pname, mode)) = start_call_mode {
+        app.launch_webrtc_call(&ctx, cid, &pname, mode, "caller", None);
+    }
+    if hangup_call {
+        app.hangup_active_call();
     }
     if let Some(id) = clicked_conv {
         app.mobile_detail_open = true;
@@ -936,6 +948,8 @@ fn show_chat_pane(
     media_action: &mut Option<ChatMediaAction>,
     view_profile_user: &mut Option<String>,
     open_media_url: &mut Option<String>,
+    start_call_mode: &mut Option<(i64, String, &'static str)>,
+    hangup_call: &mut bool,
 ) {
     ui.allocate_ui_with_layout(
         egui::vec2(width, height),
@@ -1034,15 +1048,26 @@ fn show_chat_pane(
                                     );
                                 }
                             });
-                            ui.label(
-                                egui::RichText::new(if is_group {
-                                    "Chat grupal"
-                                } else {
-                                    "Mensaje directo"
-                                })
-                                .small()
-                                .color(p.text_muted),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    egui::RichText::new(if is_group {
+                                        "Chat grupal"
+                                    } else {
+                                        "Mensaje directo"
+                                    })
+                                    .small()
+                                    .color(p.text_muted),
+                                );
+                                if !app.offline_mode {
+                                    let (dot_lbl, dot_col) = if app.chat_ws_connected {
+                                        ("● En vivo", p.success)
+                                    } else {
+                                        ("○ Sincronizando…", p.text_muted)
+                                    };
+                                    ui.label(egui::RichText::new(dot_lbl).small().color(dot_col));
+                                }
+                            });
                         });
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1089,6 +1114,38 @@ fn show_chat_pane(
                                         app.chat_selected_ids.clear();
                                     }
                                 }
+                                if !is_group && !app.offline_mode {
+                                    if secondary_button(ui, p, "🖥")
+                                        .on_hover_text("Llamada compartiendo pantalla")
+                                        .clicked()
+                                    {
+                                        *start_call_mode = Some((
+                                            app.active_conv_id,
+                                            active_title.clone(),
+                                            "screen",
+                                        ));
+                                    }
+                                    if secondary_button(ui, p, "📹")
+                                        .on_hover_text("Videollamada WebRTC")
+                                        .clicked()
+                                    {
+                                        *start_call_mode = Some((
+                                            app.active_conv_id,
+                                            active_title.clone(),
+                                            "video",
+                                        ));
+                                    }
+                                    if secondary_button(ui, p, "📞")
+                                        .on_hover_text("Llamada de voz WebRTC")
+                                        .clicked()
+                                    {
+                                        *start_call_mode = Some((
+                                            app.active_conv_id,
+                                            active_title.clone(),
+                                            "voice",
+                                        ));
+                                    }
+                                }
                             }
                         });
                     });
@@ -1102,6 +1159,43 @@ fn show_chat_pane(
                 ],
                 Stroke::new(1.0_f32, p.border_subtle),
             );
+
+            if let Some(call) = app.active_call.clone() {
+                let now_s = ui.ctx().input(|i| i.time);
+                let elapsed = call
+                    .connected_at
+                    .map(|t| {
+                        let secs = (now_s - t).max(0.0) as u64;
+                        format!("{:02}:{:02}", secs / 60, secs % 60)
+                    })
+                    .unwrap_or_else(|| call.status.clone());
+                let icon = match call.call_type.as_str() {
+                    "voice" => "📞",
+                    "screen" => "🖥",
+                    _ => "📹",
+                };
+                egui::Frame::none()
+                    .fill(p.accent_primary.gamma_multiply(0.12))
+                    .inner_margin(egui::Margin::symmetric(20.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width((width - 40.0).max(120.0));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{icon} Llamada con {} · {elapsed}",
+                                    call.peer_name
+                                ))
+                                .strong()
+                                .color(p.accent_primary),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if danger_button(ui, p, "📵 Colgar").clicked() {
+                                    *hangup_call = true;
+                                }
+                            });
+                        });
+                    });
+            }
 
             if let Some(err) = &app.chat_error {
                 egui::Frame::none()
@@ -1261,6 +1355,20 @@ fn show_chat_pane(
                                 });
                             }
 
+                            let now_s = ui.ctx().input(|i| i.time);
+                            if let Some((t_conv, t_name, expires)) = app.chat_typing.as_ref() {
+                                if *t_conv == app.active_conv_id && now_s < *expires {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "✍️ {t_name} está escribiendo…"
+                                        ))
+                                        .italics()
+                                        .small()
+                                        .color(p.accent_secondary),
+                                    );
+                                }
+                            }
+
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let attach_lbl = if app.chat_attach_open {
@@ -1282,6 +1390,26 @@ fn show_chat_pane(
                                         .desired_width(input_w)
                                         .hint_text("Escribe un mensaje…"),
                                 );
+                                if resp.changed()
+                                    && !app.offline_mode
+                                    && app.active_conv_id != 0
+                                    && !app.chat_draft.is_empty()
+                                {
+                                    let due = app
+                                        .chat_last_typing_sent
+                                        .map(|(cid, ts)| cid != app.active_conv_id || (now_s - ts) >= 2.0)
+                                        .unwrap_or(true);
+                                    if due {
+                                        app.chat_last_typing_sent = Some((app.active_conv_id, now_s));
+                                        let _ = crate::notify::send_realtime_json(
+                                            serde_json::json!({
+                                                "type": "typing",
+                                                "conversation_id": app.active_conv_id,
+                                            })
+                                            .to_string(),
+                                        );
+                                    }
+                                }
                                 let enter_pressed = resp.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
 

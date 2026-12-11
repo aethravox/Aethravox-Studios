@@ -25,7 +25,7 @@ use aethravox_core::{
     RegisterRequest, ReplyTicketRequest, ResetPasswordRequest, SaveRoleRequest, SaveTitleRequest,
     SendMessageRequest, SessionDto, SetRolePermsRequest, SetRoleWebPermsRequest, StartDmRequest,
     StartDmResponse, SuspendUserRequest, SystemConfigDto, ThemeKind, ThemeSelectRequest,
-    TicketActionRequest, TicketDetailDto, TicketDto, TicketMessageDto, TitleAssignRequest,
+    TicketActionRequest, TicketDetailDto, TicketDto, TicketMessageDto, TitleAssignRequest, TransmitRoomSummaryDto,
     TitleDto, TitleHolderDto, TransferGroupOwnershipRequest, UpdateGroupInfoRequest,
     UpdateProfileRequest, UpdateTitlesRequest, UploadAvatarRequest, UploadChatMediaRequest,
     UploadGroupImageRequest, UploadVideoRequest, UserEmailDto, UserIpHistoryDto, UserSearchDto, UserSummary,
@@ -35,7 +35,7 @@ use axum::{
     extract::{ws::WebSocketUpgrade, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -76,8 +76,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/v1/me", get(me))
         .route("/api/v1/hub", get(hub))
         .route("/api/v1/theme", post(select_theme))
-        // Chat
+        // Chat & Llamadas
         .route("/api/v1/chat/ws", get(chat_ws))
+        .route("/rtc/call", get(rtc_call_page))
+        // Transmitir Pantalla (WebRTC signaling + rooms)
+        .route("/api/v1/transmit/ws", get(transmit_ws))
+        .route("/api/v1/transmit/ice", get(transmit_ice))
+        .route("/api/v1/transmit/rooms", get(transmit_rooms_list))
+        .route("/rtc/transmit", get(rtc_transmit_page))
         .route("/api/v1/chat/conversations", get(chat_conversations))
         .route(
             "/api/v1/chat/conversations/:id/messages",
@@ -7343,16 +7349,15 @@ struct ChatWsQuery {
     token: Option<String>,
 }
 
-async fn chat_ws(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    cookies: tower_cookies::Cookies,
-    Query(q): Query<ChatWsQuery>,
-) -> Response {
-    let tok = extract_bearer_token(&headers)
+async fn resolve_ws_or_query_user(
+    state: &AppState,
+    headers: &HeaderMap,
+    cookies: &tower_cookies::Cookies,
+    q_token: Option<String>,
+) -> Result<User, Response> {
+    let tok = extract_bearer_token(headers)
         .or_else(|| {
-            q.token
+            q_token
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         })
@@ -7363,16 +7368,555 @@ async fn chat_ws(
                 .filter(|s| !s.is_empty())
         });
     let Some(tok) = tok else {
-        return json_err(StatusCode::UNAUTHORIZED, "Token de sesión requerido.");
+        return Err(json_err(StatusCode::UNAUTHORIZED, "Token de sesión requerido."));
     };
     let Ok(Some(user)) = state.db.get_session_user(&tok).await else {
-        return json_err(StatusCode::UNAUTHORIZED, "Sesión inválida o expirada.");
+        return Err(json_err(StatusCode::UNAUTHORIZED, "Sesión inválida o expirada."));
     };
     if let Ok(Some(_)) = state.db.is_user_banned(user.id).await {
-        return json_err(StatusCode::FORBIDDEN, "Cuenta suspendida o baneada.");
+        return Err(json_err(StatusCode::FORBIDDEN, "Cuenta suspendida o baneada."));
     }
     if let Ok(Some(_)) = state.db.is_user_suspended(user.id).await {
-        return json_err(StatusCode::FORBIDDEN, "Cuenta suspendida temporalmente.");
+        return Err(json_err(StatusCode::FORBIDDEN, "Cuenta suspendida temporalmente."));
     }
+    Ok(user)
+}
+
+async fn chat_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    let user = match resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
     crate::handlers::chat::upgrade_user_socket(ws, state, user.id).await
+}
+
+async fn transmit_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    let user = match resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let disp = user.display();
+    crate::handlers::transmit::upgrade_transmit_socket(ws, state, user.id, disp).await
+}
+
+async fn transmit_ice(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    if let Err(resp) = resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await {
+        return resp;
+    }
+    let raw = crate::handlers::transmit::build_ice_servers_json();
+    let val: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!([]));
+    Json(val).into_response()
+}
+
+async fn transmit_rooms_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    if let Err(resp) = resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await {
+        return resp;
+    }
+    let rooms = state.transmit_rooms.lock().await;
+    let mut out: Vec<TransmitRoomSummaryDto> = rooms
+        .values()
+        .map(|r| TransmitRoomSummaryDto {
+            name: r.name.clone(),
+            owner_display: r.owner_display.clone(),
+            receiver_count: r.receivers.len(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Json(out).into_response()
+}
+
+async fn rtc_call_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    if resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Html("<!doctype html><html><body style='background:#0a0612;color:#f3e8ff;font-family:sans-serif;display:grid;place-items:center;height:100vh'><h2>Sesión requerida para iniciar la llamada WebRTC</h2></body></html>"),
+        )
+            .into_response();
+    }
+    let ice_json = crate::handlers::transmit::build_ice_servers_json();
+    let html = format!(
+        r#"<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aethravox — Llamada WebRTC</title>
+<style>
+  :root {{ color-scheme: dark; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; background:#090611; color:#f3e8ff; font-family:system-ui,-apple-system,sans-serif; height:100vh; display:flex; flex-direction:column; }}
+  .bar {{ display:flex; align-items:center; justify-content:space-between; padding:12px 18px; background:#120d1f; border-bottom:1px solid #2a2042; gap:12px; }}
+  .title {{ font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }}
+  .badge {{ font-size:12px; padding:3px 10px; border-radius:999px; background:rgba(168,85,247,0.2); border:1px solid rgba(168,85,247,0.45); color:#e9d5ff; }}
+  .stage {{ position:relative; flex:1; min-height:0; background:#05030a; display:flex; align-items:center; justify-content:center; overflow:hidden; }}
+  #remote-vid {{ width:100%; height:100%; object-fit:contain; background:#000; }}
+  #local-vid {{ position:absolute; right:16px; bottom:16px; width:200px; max-width:34vw; aspect-ratio:16/9; border-radius:12px; object-fit:cover; border:2px solid #a855f7; background:#140f24; }}
+  .controls {{ display:flex; align-items:center; justify-content:center; gap:12px; padding:14px 18px; background:#120d1f; border-top:1px solid #2a2042; flex-wrap:wrap; }}
+  button {{ border:1px solid #352954; background:#1b1330; color:#f3e8ff; border-radius:10px; padding:10px 16px; font-weight:600; font-size:13px; cursor:pointer; }}
+  button:hover {{ background:#271c45; }}
+  button.off {{ background:rgba(245,158,11,0.2); border-color:rgba(245,158,11,0.55); color:#fde68a; }}
+  button.end {{ background:#dc2626; border-color:#ef4444; color:#fff; }}
+  .timer {{ font-variant-numeric:tabular-nums; font-size:13px; color:#c4b5fd; }}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="title"><span id="peer-name">Llamada Aethravox</span> <span class="badge" id="call-status">Conectando…</span></div>
+  <div class="timer" id="call-timer">00:00</div>
+</div>
+<div class="stage">
+  <video id="remote-vid" autoplay playsinline></video>
+  <video id="local-vid" autoplay playsinline muted hidden></video>
+</div>
+<div class="controls">
+  <button type="button" id="btn-mute">🎤 Silenciar</button>
+  <button type="button" id="btn-cam">📷 Cámara</button>
+  <button type="button" id="btn-screen">🖥️ Compartir pantalla</button>
+  <button type="button" class="end" id="btn-hang">📵 Colgar</button>
+</div>
+<script>
+(function() {{
+  const qs = new URLSearchParams(location.search);
+  const token = qs.get('token') || '';
+  const convId = parseInt(qs.get('conv_id') || '0', 10);
+  const mode = qs.get('mode') || 'voice';
+  const role = qs.get('role') || 'caller';
+  let callId = qs.get('call_id') || '';
+  const peerName = qs.get('name') || 'Contacto';
+  document.getElementById('peer-name').textContent = peerName;
+  const ICE_SERVERS = {ice_json};
+
+  const statusEl = document.getElementById('call-status');
+  const timerEl = document.getElementById('call-timer');
+  const remoteVid = document.getElementById('remote-vid');
+  const localVid = document.getElementById('local-vid');
+
+  let ws = null;
+  let pc = null;
+  let localStream = null;
+  let screenStream = null;
+  let remoteStream = new MediaStream();
+  remoteVid.srcObject = remoteStream;
+  let muted = false;
+  let camOff = mode === 'voice';
+  let tStart = 0;
+  let tInt = null;
+
+  function setStatus(txt) {{ statusEl.textContent = txt; }}
+  function startTimer() {{
+    if (tInt) return;
+    tStart = Date.now();
+    tInt = setInterval(() => {{
+      const s = Math.floor((Date.now() - tStart) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      timerEl.textContent = mm + ':' + ss;
+    }}, 1000);
+  }}
+  function cleanup() {{
+    if (tInt) {{ clearInterval(tInt); tInt = null; }}
+    if (pc) {{ try {{ pc.close(); }} catch (_) {{}} pc = null; }}
+    if (localStream) {{ localStream.getTracks().forEach(t => t.stop()); localStream = null; }}
+    if (screenStream) {{ screenStream.getTracks().forEach(t => t.stop()); screenStream = null; }}
+  }}
+  function createPC() {{
+    if (pc) return pc;
+    pc = new RTCPeerConnection({{ iceServers: ICE_SERVERS }});
+    if (localStream) localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+    if (screenStream) screenStream.getTracks().forEach(t => pc.addTrack(t, screenStream));
+    pc.ontrack = (e) => {{
+      (e.streams[0] ? e.streams[0].getTracks() : [e.track]).forEach(tr => remoteStream.addTrack(tr));
+    }};
+    pc.onicecandidate = (e) => {{
+      if (e.candidate && ws && ws.readyState === 1 && callId) {{
+        ws.send(JSON.stringify({{ type: 'call_ice', call_id: callId, conversation_id: convId, candidate: e.candidate.toJSON() }}));
+      }}
+    }};
+    pc.onconnectionstatechange = () => {{
+      if (!pc) return;
+      if (pc.connectionState === 'connected') {{ setStatus('Conectado'); startTimer(); }}
+      else if (pc.connectionState === 'disconnected') setStatus('Reconectando…');
+      else if (pc.connectionState === 'failed') {{ setStatus('Conexión perdida'); cleanup(); }}
+    }};
+    return pc;
+  }}
+
+  async function initMedia() {{
+    try {{
+      if (mode === 'screen') {{
+        const audioSt = await navigator.mediaDevices.getUserMedia({{ audio: true, video: false }}).catch(() => null);
+        screenStream = await navigator.mediaDevices.getDisplayMedia({{ video: true, audio: false }});
+        localStream = new MediaStream();
+        if (audioSt) audioSt.getAudioTracks().forEach(t => localStream.addTrack(t));
+        localVid.srcObject = screenStream;
+        localVid.hidden = false;
+      }} else {{
+        localStream = await navigator.mediaDevices.getUserMedia({{ audio: true, video: mode === 'video' ? {{ facingMode: 'user' }} : false }});
+        if (mode === 'video') {{ localVid.srcObject = localStream; localVid.hidden = false; }}
+      }}
+    }} catch (err) {{
+      setStatus('Permiso de cámara/micrófono denegado');
+      throw err;
+    }}
+  }}
+
+  async function boot() {{
+    if (!convId) {{ setStatus('Conversación inválida'); return; }}
+    try {{ await initMedia(); }} catch (_) {{ return; }}
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = proto + '//' + location.host + '/api/v1/chat/ws' + (token ? ('?token=' + encodeURIComponent(token)) : '');
+    ws = new WebSocket(wsUrl);
+    ws.onopen = async () => {{
+      if (role === 'callee' && callId) {{
+        createPC();
+        ws.send(JSON.stringify({{ type: 'call_accept', call_id: callId, conversation_id: convId }}));
+        setStatus('Esperando conexión…');
+      }} else {{
+        setStatus('Llamando…');
+        ws.send(JSON.stringify({{ type: 'call_start', conversation_id: convId, call_type: mode === 'voice' ? 'voice' : 'video' }}));
+      }}
+    }};
+    ws.onmessage = async (ev) => {{
+      let d; try {{ d = JSON.parse(ev.data); }} catch (_) {{ return; }}
+      if (d.type === 'call_ringing') {{
+        callId = d.call_id;
+        createPC();
+        setStatus('Sonando…');
+      }} else if (d.type === 'call_accepted') {{
+        callId = d.call_id || callId;
+        createPC();
+        const offer = await pc.createOffer({{ offerToReceiveAudio: true, offerToReceiveVideo: true }});
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({{ type: 'call_sdp', call_id: callId, conversation_id: convId, sdp_type: 'offer', sdp: offer.sdp }}));
+        setStatus('Conectando…');
+      }} else if (d.type === 'call_sdp') {{
+        createPC();
+        await pc.setRemoteDescription(new RTCSessionDescription({{ type: d.sdp_type, sdp: d.sdp }}));
+        if (d.sdp_type === 'offer') {{
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          ws.send(JSON.stringify({{ type: 'call_sdp', call_id: d.call_id || callId, conversation_id: convId, sdp_type: 'answer', sdp: ans.sdp }}));
+        }}
+      }} else if (d.type === 'call_ice' && d.candidate && pc) {{
+        await pc.addIceCandidate(new RTCIceCandidate(d.candidate)).catch(() => {{}});
+      }} else if (d.type === 'call_end' || d.type === 'call_rejected' || d.type === 'call_unavailable') {{
+        setStatus(d.type === 'call_unavailable' ? 'Usuario desconectado' : 'Llamada finalizada');
+        cleanup();
+      }}
+    }};
+  }}
+
+  document.getElementById('btn-mute').onclick = () => {{
+    muted = !muted;
+    if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = !muted);
+    const b = document.getElementById('btn-mute');
+    b.textContent = muted ? '🔇 Silenciado' : '🎤 Silenciar';
+    b.classList.toggle('off', muted);
+  }};
+  document.getElementById('btn-cam').onclick = async () => {{
+    if (!localStream) return;
+    const vt = localStream.getVideoTracks();
+    if (vt.length) {{
+      camOff = !camOff;
+      vt.forEach(t => t.enabled = !camOff);
+      localVid.hidden = camOff;
+    }} else {{
+      const vs = await navigator.mediaDevices.getUserMedia({{ video: {{ facingMode: 'user' }} }}).catch(() => null);
+      if (vs && vs.getVideoTracks()[0]) {{
+        const tr = vs.getVideoTracks()[0];
+        localStream.addTrack(tr);
+        if (pc) {{
+          pc.addTrack(tr, localStream);
+          if (ws && ws.readyState === 1 && callId) {{
+            const off = await pc.createOffer();
+            await pc.setLocalDescription(off);
+            ws.send(JSON.stringify({{ type: 'call_sdp', call_id: callId, conversation_id: convId, sdp_type: 'offer', sdp: off.sdp }}));
+          }}
+        }}
+        localVid.srcObject = localStream;
+        localVid.hidden = false;
+        camOff = false;
+      }}
+    }}
+    const b = document.getElementById('btn-cam');
+    b.classList.toggle('off', camOff);
+  }};
+  document.getElementById('btn-screen').onclick = async () => {{
+    if (!pc) return;
+    if (screenStream) {{
+      screenStream.getTracks().forEach(t => t.stop());
+      screenStream = null;
+      const camTr = localStream?.getVideoTracks()[0] || null;
+      const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+      if (sender) await sender.replaceTrack(camTr).catch(() => {{}});
+      localVid.srcObject = localStream;
+      localVid.hidden = !camTr;
+      document.getElementById('btn-screen').classList.remove('off');
+      return;
+    }}
+    const ss = await navigator.mediaDevices.getDisplayMedia({{ video: true, audio: false }}).catch(() => null);
+    if (!ss || !ss.getVideoTracks()[0]) return;
+    screenStream = ss;
+    const tr = ss.getVideoTracks()[0];
+    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+    if (sender) {{
+      await sender.replaceTrack(tr);
+    }} else {{
+      pc.addTrack(tr, ss);
+      if (ws && ws.readyState === 1 && callId) {{
+        const off = await pc.createOffer();
+        await pc.setLocalDescription(off);
+        ws.send(JSON.stringify({{ type: 'call_sdp', call_id: callId, conversation_id: convId, sdp_type: 'offer', sdp: off.sdp }}));
+      }}
+    }}
+    localVid.srcObject = ss;
+    localVid.hidden = false;
+    document.getElementById('btn-screen').classList.add('off');
+    tr.addEventListener('ended', () => {{ if (screenStream === ss) document.getElementById('btn-screen').click(); }});
+  }};
+  document.getElementById('btn-hang').onclick = () => {{
+    if (ws && ws.readyState === 1 && callId) {{
+      ws.send(JSON.stringify({{ type: 'call_end', call_id: callId, conversation_id: convId }}));
+    }}
+    cleanup();
+    setStatus('Colgada');
+  }};
+  window.addEventListener('beforeunload', () => {{
+    if (ws && ws.readyState === 1 && callId) {{
+      ws.send(JSON.stringify({{ type: 'call_end', call_id: callId, conversation_id: convId }}));
+    }}
+  }});
+  boot();
+}})();
+</script>
+</body>
+</html>"#
+    );
+    Html(html).into_response()
+}
+
+async fn rtc_transmit_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    cookies: tower_cookies::Cookies,
+    Query(q): Query<ChatWsQuery>,
+) -> Response {
+    if resolve_ws_or_query_user(&state, &headers, &cookies, q.token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Html("<!doctype html><html><body style='background:#0a0612;color:#f3e8ff;font-family:sans-serif;display:grid;place-items:center;height:100vh'><h2>Sesión requerida para transmitir pantalla</h2></body></html>"),
+        )
+            .into_response();
+    }
+    let ice_json = crate::handlers::transmit::build_ice_servers_json();
+    let html = format!(
+        r#"<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aethravox — Transmitir Pantalla</title>
+<style>
+  :root {{ color-scheme: dark; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; background:#090611; color:#f3e8ff; font-family:system-ui,-apple-system,sans-serif; height:100vh; display:flex; flex-direction:column; }}
+  .bar {{ display:flex; align-items:center; justify-content:space-between; padding:12px 18px; background:#120d1f; border-bottom:1px solid #2a2042; gap:10px; flex-wrap:wrap; }}
+  .title {{ font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }}
+  .badge {{ font-size:12px; padding:3px 10px; border-radius:999px; background:rgba(168,85,247,0.2); border:1px solid rgba(168,85,247,0.45); color:#e9d5ff; }}
+  .stage {{ flex:1; min-height:0; background:#05030a; display:flex; align-items:center; justify-content:center; padding:12px; }}
+  video {{ width:100%; height:100%; object-fit:contain; border-radius:10px; background:#000; }}
+  .controls {{ display:flex; align-items:center; justify-content:center; gap:10px; padding:12px 18px; background:#120d1f; border-top:1px solid #2a2042; flex-wrap:wrap; }}
+  button {{ border:1px solid #352954; background:#1b1330; color:#f3e8ff; border-radius:10px; padding:9px 15px; font-weight:600; font-size:13px; cursor:pointer; }}
+  button.primary {{ background:#9333ea; border-color:#a855f7; color:#fff; }}
+  button.end {{ background:#dc2626; border-color:#ef4444; color:#fff; }}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="title"><span id="tx-title">Transmitir Pantalla</span> <span class="badge" id="tx-status">Preparando…</span></div>
+  <span id="tx-peers" style="font-size:12px;color:#c4b5fd;"></span>
+</div>
+<div class="stage">
+  <video id="tx-video" autoplay playsinline controls></video>
+</div>
+<div class="controls">
+  <button type="button" class="primary" id="tx-start" hidden>📺 Elegir pantalla y emitir</button>
+  <button type="button" id="tx-mic" hidden>🎤 Micrófono</button>
+  <button type="button" id="tx-fs">⛶ Pantalla completa</button>
+  <button type="button" class="end" id="tx-stop">⏹ Detener / Salir</button>
+</div>
+<script>
+(function() {{
+  const qs = new URLSearchParams(location.search);
+  const token = qs.get('token') || '';
+  const role = qs.get('role') === 'receiver' ? 'receiver' : 'sender';
+  const room = (qs.get('room') || 'estudio-01').trim();
+  const pass = (qs.get('pass') || 'aethra').trim();
+  const source = qs.get('source') === 'camera' ? 'camera' : 'screen';
+  const ICE_SERVERS = {ice_json};
+
+  const statusEl = document.getElementById('tx-status');
+  const peersEl = document.getElementById('tx-peers');
+  const videoEl = document.getElementById('tx-video');
+  const startBtn = document.getElementById('tx-start');
+  const micBtn = document.getElementById('tx-mic');
+  document.getElementById('tx-title').textContent = (role === 'sender' ? 'Emitiendo: ' : 'Viendo: ') + room;
+
+  let ws = null;
+  let localStream = null;
+  const senderPcs = new Map();
+  let rxPc = null;
+  let micEnabled = false;
+
+  function setStatus(s) {{ statusEl.textContent = s; }}
+  function wsConnect(onOpen) {{
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = proto + '//' + location.host + '/api/v1/transmit/ws' + (token ? ('?token=' + encodeURIComponent(token)) : '');
+    ws = new WebSocket(url);
+    ws.onopen = onOpen;
+    ws.onmessage = async (ev) => {{
+      let d; try {{ d = JSON.parse(ev.data); }} catch (_) {{ return; }}
+      if (d.type === 'error') {{ setStatus('Error: ' + (d.message || '')); }}
+      else if (d.type === 'room_created') {{ setStatus('Sala en vivo (' + d.name + ')'); }}
+      else if (d.type === 'room_joined') {{ setStatus('Conectado a ' + (d.name || room)); }}
+      else if (d.type === 'room_closed') {{ setStatus('Emisor cerró la transmisión'); cleanup(); }}
+      else if (d.type === 'peer_joined' && role === 'sender') {{
+        const pc = new RTCPeerConnection({{ iceServers: ICE_SERVERS }});
+        senderPcs.set(d.peer_id, pc);
+        if (localStream) localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+        pc.onicecandidate = (e) => {{
+          if (e.candidate && ws.readyState === 1) {{
+            ws.send(JSON.stringify({{ type: 'ice_candidate', target: d.peer_id, candidate: e.candidate.toJSON() }}));
+          }}
+        }};
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({{ type: 'sdp_offer', target: d.peer_id, sdp: offer.sdp }}));
+        peersEl.textContent = 'Espectadores: ' + senderPcs.size;
+      }} else if (d.type === 'peer_left' && role === 'sender') {{
+        const pc = senderPcs.get(d.peer_id);
+        if (pc) {{ pc.close(); senderPcs.delete(d.peer_id); }}
+        peersEl.textContent = 'Espectadores: ' + senderPcs.size;
+      }} else if (d.type === 'sdp_answer' && role === 'sender') {{
+        const pc = senderPcs.get(d.from);
+        if (pc) await pc.setRemoteDescription(new RTCSessionDescription({{ type: 'answer', sdp: d.sdp }}));
+      }} else if (d.type === 'sdp_offer' && role === 'receiver') {{
+        if (!rxPc) {{
+          rxPc = new RTCPeerConnection({{ iceServers: ICE_SERVERS }});
+          const rem = new MediaStream();
+          videoEl.srcObject = rem;
+          rxPc.ontrack = (e) => {{ (e.streams[0] ? e.streams[0].getTracks() : [e.track]).forEach(tr => rem.addTrack(tr)); }};
+          rxPc.onicecandidate = (e) => {{
+            if (e.candidate && ws.readyState === 1) {{
+              ws.send(JSON.stringify({{ type: 'ice_candidate', target: d.from, candidate: e.candidate.toJSON() }}));
+            }}
+          }};
+        }}
+        await rxPc.setRemoteDescription(new RTCSessionDescription({{ type: 'offer', sdp: d.sdp }}));
+        const ans = await rxPc.createAnswer();
+        await rxPc.setLocalDescription(ans);
+        ws.send(JSON.stringify({{ type: 'sdp_answer', target: d.from, sdp: ans.sdp }}));
+        setStatus('Recibiendo en vivo');
+      }} else if (d.type === 'ice_candidate' && d.candidate) {{
+        const pc = role === 'sender' ? senderPcs.get(d.from) : rxPc;
+        if (pc) await pc.addIceCandidate(new RTCIceCandidate(d.candidate)).catch(() => {{}});
+      }}
+    }};
+  }}
+
+  function cleanup() {{
+    senderPcs.forEach(p => p.close());
+    senderPcs.clear();
+    if (rxPc) {{ rxPc.close(); rxPc = null; }}
+    if (localStream) {{ localStream.getTracks().forEach(t => t.stop()); localStream = null; }}
+    if (ws) {{ try {{ ws.close(); }} catch (_) {{}} ws = null; }}
+  }}
+
+  async function startSenderCapture() {{
+    try {{
+      if (source === 'screen' && navigator.mediaDevices?.getDisplayMedia) {{
+        localStream = await navigator.mediaDevices.getDisplayMedia({{ video: {{ frameRate: {{ ideal: 30 }} }}, audio: false }});
+      }} else {{
+        localStream = await navigator.mediaDevices.getUserMedia({{ video: true, audio: false }});
+      }}
+      videoEl.muted = true;
+      videoEl.srcObject = localStream;
+      startBtn.hidden = true;
+      micBtn.hidden = false;
+      localStream.getVideoTracks()[0]?.addEventListener('ended', () => {{ cleanup(); setStatus('Transmisión finalizada'); }});
+      wsConnect(() => {{
+        ws.send(JSON.stringify({{ type: 'create_room', name: room, password: pass }}));
+      }});
+    }} catch (e) {{
+      setStatus('Permiso cancelado. Pulsa "Elegir pantalla y emitir"');
+      startBtn.hidden = false;
+    }}
+  }}
+
+  startBtn.onclick = startSenderCapture;
+  micBtn.onclick = async () => {{
+    if (!localStream) return;
+    micEnabled = !micEnabled;
+    if (micEnabled && localStream.getAudioTracks().length === 0) {{
+      const au = await navigator.mediaDevices.getUserMedia({{ audio: true }}).catch(() => null);
+      if (au && au.getAudioTracks()[0]) {{
+        const at = au.getAudioTracks()[0];
+        localStream.addTrack(at);
+        senderPcs.forEach(async (pc, pid) => {{
+          pc.addTrack(at, localStream);
+          if (ws && ws.readyState === 1) {{
+            const off = await pc.createOffer();
+            await pc.setLocalDescription(off);
+            ws.send(JSON.stringify({{ type: 'sdp_offer', target: pid, sdp: off.sdp }}));
+          }}
+        }});
+      }}
+    }}
+    localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+    micBtn.textContent = micEnabled ? '🔇 Silenciar mic' : '🎤 Micrófono';
+  }};
+  document.getElementById('tx-fs').onclick = () => videoEl.requestFullscreen?.().catch(() => {{}});
+  document.getElementById('tx-stop').onclick = () => {{ cleanup(); setStatus('Detenida'); }};
+
+  if (role === 'sender') {{
+    startSenderCapture();
+  }} else {{
+    setStatus('Uniéndose a ' + room + '…');
+    wsConnect(() => {{
+      ws.send(JSON.stringify({{ type: 'join_room', name: room, password: pass }}));
+    }});
+  }}
+}})();
+</script>
+</body>
+</html>"#
+    );
+    Html(html).into_response()
 }

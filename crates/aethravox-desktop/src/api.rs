@@ -22,7 +22,7 @@ use aethravox_core::{
     ReplyTicketRequest, ResetPasswordRequest, SaveRoleRequest, SaveTitleRequest,
     SendMessageRequest, SetRolePermsRequest, SetRoleWebPermsRequest, StartDmRequest,
     StartDmResponse, SuspendUserRequest, SystemConfigDto, ThemeKind, ThemeSelectRequest,
-    TicketActionRequest, TicketDetailDto, TicketDto, TitleAssignRequest,
+    TicketActionRequest, TicketDetailDto, TicketDto, TitleAssignRequest, TransmitRoomSummaryDto,
     TransferGroupOwnershipRequest, UpdateGroupInfoRequest, UpdateProfileRequest,
     UpdateTitlesRequest, UploadAvatarRequest, UploadChatMediaRequest, UploadGroupImageRequest,
     UploadVideoRequest, UserIpHistoryDto, UserSearchDto, UserSummary, VideoDto, VideoReactRequest, WebAppDto, ZLibAccountPayload, ZLibCreateTokenRequest, ZLibCreateTokenResponse, ZLibPackageDetailDto, ZLibPackageDto, ZLibPublishRequest, ZLibPublishResponse, ZLibVersionDto,
@@ -80,9 +80,65 @@ pub enum ApiEvent {
         from_name: String,
         call_type: String,
     },
+    RealtimeWsConnected(bool),
+    RealtimeTyping {
+        conversation_id: i64,
+        sender_id: i64,
+        sender_name: String,
+    },
+    RealtimeUserStatus {
+        user_id: i64,
+        online: bool,
+    },
+    RealtimeCallRinging {
+        call_id: String,
+        conversation_id: i64,
+    },
+    RealtimeCallAccepted {
+        call_id: String,
+        conversation_id: i64,
+    },
+    RealtimeCallRejected {
+        call_id: String,
+        conversation_id: i64,
+        reason: String,
+    },
+    RealtimeCallUnavailable {
+        call_id: String,
+        conversation_id: i64,
+    },
     RealtimeCallEnded {
         call_id: String,
     },
+    RealtimeWsError(String),
+    TransmitRoomsLoaded(Vec<TransmitRoomSummaryDto>),
+    TransmitWsConnected(bool),
+    TransmitRoomCreated {
+        name: String,
+    },
+    TransmitRoomJoined {
+        name: String,
+        owner_display: String,
+    },
+    TransmitPeerJoined {
+        peer_id: i64,
+        display: String,
+    },
+    TransmitPeerLeft {
+        peer_id: i64,
+    },
+    TransmitRoomClosed {
+        name: String,
+    },
+    TransmitControlRequested {
+        peer_id: i64,
+        display: String,
+    },
+    TransmitControllerChanged {
+        controller_id: Option<i64>,
+        controller_display: String,
+    },
+    TransmitWsErr(String),
     ChatErr(String),
     ChatSendErr(String),
 
@@ -1852,6 +1908,29 @@ pub fn spawn_aexos_delete(
             }
             Err(e) => {
                 let _ = tx.send(ApiEvent::AexosErr(e));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+
+pub fn spawn_fetch_transmit_rooms(
+    rt: &AsyncRt,
+    tx: tokio::sync::mpsc::UnboundedSender<ApiEvent>,
+    ctx: egui::Context,
+    base_url: String,
+    token: Option<String>,
+) {
+    rt.spawn(async move {
+        match get_json::<Vec<TransmitRoomSummaryDto>>(&base_url, "/api/v1/transmit/rooms", &token)
+            .await
+        {
+            Ok(rooms) => {
+                let _ = tx.send(ApiEvent::TransmitRoomsLoaded(rooms));
+            }
+            Err(e) => {
+                let _ = tx.send(ApiEvent::TransmitWsErr(e));
             }
         }
         ctx.request_repaint();

@@ -1,5 +1,5 @@
 import { S } from './state.js';
-import { hangupCall, startCall } from './Llamadas___videollamadas.js';
+import { hangupCall, startCall, toggleCallScreenShare } from './Llamadas___videollamadas.js';
 import { closeNewChatModal, switchTab } from './Modal__Nuevo_chat.js';
 import { uploadImage } from './Subir_imagen.js';
 import { sendMessage } from './Enviar_mensaje.js';
@@ -51,6 +51,7 @@ import { sendMessage } from './Enviar_mensaje.js';
         btn.textContent = S.callCamOff ? '🚫' : '📷';
         btn.classList.toggle('is-off', S.callCamOff);
     });
+    document.getElementById('call-screen')?.addEventListener('click', toggleCallScreenShare);
     document.getElementById('call-hang').addEventListener('click', () => hangupCall(null));
 
     // Si el usuario cierra la pestaña o se va, colgar la llamada activa.

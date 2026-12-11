@@ -70,6 +70,12 @@ import { showToast } from './Utilidades.js';
     }
     export function teardownCall() {
         if (S.callPC) { try { S.callPC.close(); } catch(e){} S.callPC = null; }
+        if (S.callScreenStream) {
+            S.callScreenStream.getTracks().forEach(t => t.stop());
+            S.callScreenStream = null;
+        }
+        const scrBtn = document.getElementById('call-screen');
+        if (scrBtn) { scrBtn.classList.remove('is-off'); scrBtn.textContent = '🖥️'; }
         if (S.callLocalStream) {
             S.callLocalStream.getTracks().forEach(t => t.stop());
             S.callLocalStream = null;
@@ -346,7 +352,7 @@ import { showToast } from './Utilidades.js';
         try {
             const desc = new RTCSessionDescription({ type: d.sdp_type, sdp: d.sdp });
             await S.callPC.setRemoteDescription(desc);
-            if (d.sdp_type === 'offer' && S.callRole === 'callee') {
+            if (d.sdp_type === 'offer') {
                 // Como callee, creamos answer.
                 const answer = await S.callPC.createAnswer();
                 await S.callPC.setLocalDescription(answer);
@@ -397,3 +403,57 @@ import { showToast } from './Utilidades.js';
         }
     }
 
+    export async function toggleCallScreenShare() {
+        if (!S.callPC) return;
+        const scrBtn = document.getElementById('call-screen');
+        const localVid = document.getElementById('call-local-video');
+        if (S.callScreenStream) {
+            S.callScreenStream.getTracks().forEach(t => t.stop());
+            S.callScreenStream = null;
+            const camTrack = S.callLocalStream?.getVideoTracks?.()[0] || null;
+            const sender = S.callPC.getSenders().find(s => s.track && s.track.kind === 'video');
+            if (sender) {
+                try { await sender.replaceTrack(camTrack); } catch (_) {}
+            }
+            if (localVid) {
+                if (camTrack && S.callIsVideo) { localVid.srcObject = S.callLocalStream; localVid.hidden = false; }
+                else { localVid.hidden = true; }
+            }
+            if (scrBtn) { scrBtn.classList.remove('is-off'); scrBtn.textContent = '🖥️'; }
+            return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+            showToast('Tu navegador no permite compartir pantalla', 'warning');
+            return;
+        }
+        try {
+            const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+            const screenTrack = screenStream.getVideoTracks()[0];
+            if (!screenTrack) return;
+            S.callScreenStream = screenStream;
+            let sender = S.callPC.getSenders().find(s => s.track && s.track.kind === 'video');
+            if (sender) {
+                await sender.replaceTrack(screenTrack);
+            } else {
+                S.callPC.addTrack(screenTrack, screenStream);
+                if (S.ws && S.ws.readyState === 1 && S.callCurrentId) {
+                    const offer = await S.callPC.createOffer();
+                    await S.callPC.setLocalDescription(offer);
+                    S.ws.send(JSON.stringify({
+                        type: 'call_sdp',
+                        call_id: S.callCurrentId,
+                        conversation_id: S.callPeerConvId,
+                        sdp_type: 'offer',
+                        sdp: offer.sdp,
+                    }));
+                }
+            }
+            if (localVid) { localVid.srcObject = screenStream; localVid.hidden = false; }
+            if (scrBtn) { scrBtn.classList.add('is-off'); scrBtn.textContent = '⏹'; }
+            screenTrack.addEventListener('ended', () => {
+                if (S.callScreenStream === screenStream) { toggleCallScreenShare(); }
+            });
+        } catch (err) {
+            console.error('getDisplayMedia call:', err);
+        }
+    }

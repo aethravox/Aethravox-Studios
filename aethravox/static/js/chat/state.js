@@ -25,6 +25,7 @@ export const S = {
     callIsVideo: false,
     callMuted: false,
     callCamOff: false,
+    callScreenStream: null,
     pendingIncoming: null,
     ringCtx: null,
     ringInterval: null,

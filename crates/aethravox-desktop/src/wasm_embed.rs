@@ -171,6 +171,25 @@ mod imp {
         let _ = content.append_child(&iframe);
     }
 
+    pub fn open_rtc_iframe(title: &str, subtitle: &str, url: &str) {
+        let Some((doc, content)) = create_shell(title, Some(subtitle), Some(url)) else {
+            return;
+        };
+        let Ok(el) = doc.create_element("iframe") else {
+            return;
+        };
+        let Ok(iframe) = el.dyn_into::<HtmlIFrameElement>() else {
+            return;
+        };
+        let _ = iframe.set_attribute(
+            "allow",
+            "camera *; microphone *; display-capture *; autoplay *; fullscreen *",
+        );
+        iframe.set_src(url);
+        let _ = iframe.set_attribute("style", "width:100%;height:100%;border:none;background:#090611;");
+        let _ = content.append_child(&iframe);
+    }
+
     pub fn open_srcdoc(title: &str, html: &str) {
         let Some((doc, content)) = create_shell(title, Some("Vista previa en vivo"), None) else {
             return;
@@ -241,6 +260,7 @@ mod imp {
 
     pub fn open_video(_title: &str, _author: &str, _url: &str) {}
     pub fn open_iframe(_title: &str, _url: &str) {}
+    pub fn open_rtc_iframe(_title: &str, _subtitle: &str, _url: &str) {}
     pub fn open_srcdoc(_title: &str, _html: &str) {}
     pub fn close_overlay() {}
     pub fn detect_deep_link() -> Option<DeepLinkTarget> {
@@ -248,4 +268,4 @@ mod imp {
     }
 }
 
-pub use imp::{close_overlay, detect_deep_link, open_iframe, open_srcdoc, open_video};
+pub use imp::{close_overlay, detect_deep_link, open_iframe, open_rtc_iframe, open_srcdoc, open_video};

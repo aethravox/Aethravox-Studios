@@ -35,7 +35,16 @@ pub async fn ws_handler(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user.id, user.display()))
+    upgrade_transmit_socket(ws, state, user.id, user.display()).await
+}
+
+pub async fn upgrade_transmit_socket(
+    ws: WebSocketUpgrade,
+    state: AppState,
+    user_id: i64,
+    user_display: String,
+) -> Response {
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id, user_display))
 }
 
 async fn handle_socket(socket: ws::WebSocket, state: AppState, user_id: i64, user_display: String) {
