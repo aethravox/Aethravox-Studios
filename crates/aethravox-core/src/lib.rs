@@ -688,7 +688,6 @@ pub struct AdminAuditDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminUnlockRequest {
     pub password: String,
 }
@@ -698,6 +697,7 @@ pub struct AdminUnlockResponse {
     pub ttl_seconds: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminOverviewDto {
     pub total_users: i64,
     pub owner_count: i64,
