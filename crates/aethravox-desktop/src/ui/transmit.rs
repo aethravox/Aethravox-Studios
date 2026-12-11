@@ -241,7 +241,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         badge_pill(
                             ui,
                             &format!("{}", app.transmit_rooms.len()),
-                            p.bg_card,
+                            p.bg_surface,
                             p.text_secondary,
                         );
                     });
