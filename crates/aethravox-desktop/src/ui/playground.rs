@@ -65,6 +65,13 @@ fn sync_to_granted_folder(app: &mut AethravoxApp, silent: bool) {
     }
 }
 
+fn mark_stream_edited(app: &mut AethravoxApp, key: &str) {
+    app.pg_stream_follow_tab = false;
+    if !app.pg_stream_user_edited.iter().any(|k| k == key) {
+        app.pg_stream_user_edited.push(key.to_string());
+    }
+}
+
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     let mut generate = false;
@@ -75,12 +82,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         app.pg_cargo_status = detect_cargo();
     }
 
-    // Escritura progresiva en tiempo real (WebLive: 1..=3, MultiFile/Rust: 10)
+    // Escritura progresiva NO bloqueante (cambia pestaña SOLO al iniciar cada archivo si el usuario no cambió)
     if app.pg_stream_stage > 0 {
         match app.pg_stream_stage {
             1 => {
-                app.pg_tab = 0;
-                if app.pg_stream_html.is_empty() {
+                if app.pg_stream_cursor == 0 && app.pg_stream_follow_tab {
+                    app.pg_tab = 0;
+                }
+                if app.pg_stream_user_edited.iter().any(|k| k == "html") || app.pg_stream_html.is_empty() {
                     app.pg_stream_stage = 2;
                     app.pg_stream_cursor = 0;
                 } else {
@@ -95,8 +104,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 }
             }
             2 => {
-                app.pg_tab = 1;
-                if app.pg_stream_css.is_empty() {
+                if app.pg_stream_cursor == 0 && app.pg_stream_follow_tab {
+                    app.pg_tab = 1;
+                }
+                if app.pg_stream_user_edited.iter().any(|k| k == "css") || app.pg_stream_css.is_empty() {
                     app.pg_stream_stage = 3;
                     app.pg_stream_cursor = 0;
                 } else {
@@ -111,8 +122,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 }
             }
             3 => {
-                app.pg_tab = 2;
-                if app.pg_stream_js.is_empty() {
+                if app.pg_stream_cursor == 0 && app.pg_stream_follow_tab {
+                    app.pg_tab = 2;
+                }
+                if app.pg_stream_user_edited.iter().any(|k| k == "js") || app.pg_stream_js.is_empty() {
                     app.pg_stream_stage = 0;
                     app.pg_stream_cursor = 0;
                     if app.pg_auto_save_folder {
@@ -141,11 +154,23 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                 } else {
                     let idx = app.pg_stream_file_idx;
-                    app.pg_active_file = idx;
+                    let target_path = app.pg_stream_files[idx].path.clone();
+                    if app.pg_stream_cursor == 0 && app.pg_stream_follow_tab {
+                        if let Some(pos) = app.pg_files.iter().position(|f| f.path == target_path) {
+                            app.pg_active_file = pos;
+                        }
+                    }
+                    let user_edited = app.pg_stream_user_edited.iter().any(|k| k == &target_path);
                     let target_len = app.pg_stream_files[idx].content.len();
-                    if target_len == 0 {
+                    if user_edited || target_len == 0 {
                         app.pg_stream_file_idx += 1;
                         app.pg_stream_cursor = 0;
+                        if app.pg_stream_file_idx >= app.pg_stream_files.len() {
+                            app.pg_stream_stage = 0;
+                            if app.pg_auto_save_folder {
+                                sync_to_granted_folder(app, false);
+                            }
+                        }
                     } else {
                         let step = (target_len / 75).clamp(12, 38);
                         let next = advance_utf8_cursor(
@@ -153,7 +178,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             app.pg_stream_cursor,
                             step,
                         );
-                        if let Some(dest) = app.pg_files.get_mut(idx) {
+                        if let Some(dest) = app.pg_files.iter_mut().find(|f| f.path == target_path) {
                             dest.content = app.pg_stream_files[idx].content[..next].to_string();
                         }
                         app.pg_stream_cursor = next;
@@ -195,7 +220,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     .clicked()
                 {
                     app.pg_mode = mode;
-                    app.pg_stream_stage = 0;
+                    app.pg_stream_follow_tab = false;
                     app.pg_error = None;
                 }
             }
@@ -338,7 +363,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 .add(
                     egui::TextEdit::singleline(&mut app.pg_prompt)
                         .margin(egui::Margin::symmetric(10.0, 7.0))
-                        .desired_width((ui.available_width() - 210.0).max(120.0))
+                        .desired_width((ui.available_width() - 250.0).max(120.0))
                         .hint_text(hint),
                 )
                 .lost_focus()
@@ -352,23 +377,51 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             if (primary_button(ui, p, btn_txt).clicked() || enter) && !app.pg_busy {
                 generate = true;
             }
-            if app.pg_stream_stage > 0 && secondary_button(ui, p, "Completar").clicked() {
-                if app.pg_stream_stage == 10 {
-                    app.pg_files = app.pg_stream_files.clone();
-                } else {
-                    app.pg_html = app.pg_stream_html.clone();
-                    app.pg_css = app.pg_stream_css.clone();
-                    app.pg_js = app.pg_stream_js.clone();
+            if app.pg_stream_stage > 0 {
+                if secondary_button(ui, p, "⏹ Detener").clicked() {
+                    app.pg_stream_stage = 0;
+                    app.pg_stream_cursor = 0;
                 }
-                app.pg_stream_stage = 0;
-                app.pg_stream_cursor = 0;
-                if app.pg_auto_save_folder {
-                    sync_to_granted_folder(app, false);
+                if secondary_button(ui, p, "✔ Completar").clicked() {
+                    if app.pg_stream_stage == 10 {
+                        for tf in &app.pg_stream_files {
+                            if app.pg_stream_user_edited.iter().any(|k| k == &tf.path) {
+                                continue;
+                            }
+                            if let Some(ex) = app.pg_files.iter_mut().find(|f| f.path == tf.path) {
+                                ex.content = tf.content.clone();
+                            } else {
+                                app.pg_files.push(tf.clone());
+                            }
+                        }
+                    } else {
+                        if !app.pg_stream_user_edited.iter().any(|k| k == "html") {
+                            app.pg_html = app.pg_stream_html.clone();
+                        }
+                        if !app.pg_stream_user_edited.iter().any(|k| k == "css") {
+                            app.pg_css = app.pg_stream_css.clone();
+                        }
+                        if !app.pg_stream_user_edited.iter().any(|k| k == "js") {
+                            app.pg_js = app.pg_stream_js.clone();
+                        }
+                    }
+                    app.pg_stream_stage = 0;
+                    app.pg_stream_cursor = 0;
+                    if app.pg_auto_save_folder {
+                        sync_to_granted_folder(app, false);
+                    }
                 }
             }
         });
 
-        if app.pg_stream_stage > 0 {
+        if app.pg_busy {
+            ui.label(
+                egui::RichText::new("Aris está generando tu código… puedes seguir creando o editando archivos libremente.")
+                    .small()
+                    .italics()
+                    .color(p.accent_primary),
+            );
+        } else if app.pg_stream_stage > 0 {
             let label = if app.pg_stream_stage == 10 {
                 app.pg_stream_files
                     .get(app.pg_stream_file_idx)
@@ -383,7 +436,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 }
             };
             ui.label(
-                egui::RichText::new(format!("Aris está escribiendo {label} en tiempo real…"))
+                egui::RichText::new(format!("Aris está escribiendo {label} en tiempo real (los archivos siguen editables)…"))
                     .small()
                     .italics()
                     .color(p.accent_primary),
@@ -400,11 +453,22 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Editor
     if app.pg_mode == PlaygroundMode::WebLive {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (idx, label) in [(0usize, "HTML"), (1, "CSS"), (2, "JavaScript")] {
                 if ui.selectable_label(app.pg_tab == idx, label).clicked() {
                     app.pg_tab = idx;
+                    app.pg_stream_follow_tab = false;
                 }
+            }
+            if secondary_button(ui, p, "+ Añadir más archivos").clicked() {
+                app.pg_files = vec![
+                    PlaygroundFileDto { path: "index.html".into(), content: app.pg_html.clone() },
+                    PlaygroundFileDto { path: "styles.css".into(), content: app.pg_css.clone() },
+                    PlaygroundFileDto { path: "app.js".into(), content: app.pg_js.clone() },
+                ];
+                app.pg_active_file = 0;
+                app.pg_mode = PlaygroundMode::MultiFile;
+                app.pg_stream_stage = 0;
             }
         });
         ui.separator();
@@ -415,68 +479,130 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             .auto_shrink([false, false])
             .max_height(code_h)
             .show(ui, |ui| {
-                let target = match app.pg_tab {
-                    0 => &mut app.pg_html,
-                    1 => &mut app.pg_css,
-                    _ => &mut app.pg_js,
+                let (key, target) = match app.pg_tab {
+                    0 => ("html", &mut app.pg_html),
+                    1 => ("css", &mut app.pg_css),
+                    _ => ("js", &mut app.pg_js),
                 };
-                ui.add(
-                    egui::TextEdit::multiline(target)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(22),
-                );
+                if ui
+                    .add(
+                        egui::TextEdit::multiline(target)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(22),
+                    )
+                    .changed()
+                {
+                    mark_stream_edited(app, key);
+                }
             });
     } else {
-        // Pestañas multi-archivo
-        ui.horizontal_wrapped(|ui| {
-            let mut remove_idx: Option<usize> = None;
-            let total_files = app.pg_files.len();
-            for (idx, file) in app.pg_files.iter().enumerate() {
-                if ui
-                    .selectable_label(app.pg_active_file == idx, &file.path)
-                    .clicked()
-                {
-                    app.pg_active_file = idx;
-                }
-                if total_files > 1 && ui.small_button("×").clicked() {
-                    remove_idx = Some(idx);
-                }
-            }
-            if let Some(idx) = remove_idx {
-                app.pg_files.remove(idx);
-                if app.pg_active_file >= app.pg_files.len() {
-                    app.pg_active_file = app.pg_files.len().saturating_sub(1);
-                }
-            }
-
-            ui.separator();
-            ui.add(
-                egui::TextEdit::singleline(&mut app.pg_new_file_name)
-                    .desired_width(130.0)
-                    .hint_text("src/modulo.rs"),
-            );
-            if secondary_button(ui, p, "+ Archivo").clicked() {
-                if let Some(clean) = sanitize_rel_path(&app.pg_new_file_name) {
-                    if let Some(pos) = app.pg_files.iter().position(|f| f.path == clean) {
-                        app.pg_active_file = pos;
-                    } else {
-                        app.pg_files.push(PlaygroundFileDto {
-                            path: clean,
-                            content: String::new(),
-                        });
-                        app.pg_active_file = app.pg_files.len() - 1;
+        // Barra clara para crear / renombrar / borrar archivos
+        card_frame(p).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Archivos:").strong());
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.pg_new_file_name)
+                        .desired_width(170.0)
+                        .hint_text("src/modulo.rs o index.html"),
+                );
+                if primary_button(ui, p, "+ Crear archivo").clicked() {
+                    if let Some(clean) = sanitize_rel_path(&app.pg_new_file_name) {
+                        mark_stream_edited(app, &clean);
+                        if let Some(pos) = app.pg_files.iter().position(|f| f.path == clean) {
+                            app.pg_active_file = pos;
+                        } else {
+                            app.pg_files.push(PlaygroundFileDto {
+                                path: clean,
+                                content: String::new(),
+                            });
+                            app.pg_active_file = app.pg_files.len() - 1;
+                        }
+                        app.pg_new_file_name.clear();
                     }
                 }
+                if secondary_button(ui, p, "✎ Renombrar").clicked() {
+                    if let Some(cur) = app.pg_files.get(app.pg_active_file) {
+                        app.pg_rename_buf = cur.path.clone();
+                        app.pg_rename_open = !app.pg_rename_open;
+                    }
+                }
+                if app.pg_files.len() > 1 && secondary_button(ui, p, "🗑 Borrar archivo").clicked() {
+                    let removed_path = app.pg_files[app.pg_active_file].path.clone();
+                    mark_stream_edited(app, &removed_path);
+                    app.pg_files.remove(app.pg_active_file);
+                    if app.pg_active_file >= app.pg_files.len() {
+                        app.pg_active_file = app.pg_files.len().saturating_sub(1);
+                    }
+                    app.pg_rename_open = false;
+                }
+            });
+
+            if app.pg_rename_open {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Nuevo nombre:").small());
+                    ui.add(egui::TextEdit::singleline(&mut app.pg_rename_buf).desired_width(220.0));
+                    if primary_button(ui, p, "✔ Aplicar").clicked() {
+                        if let Some(clean) = sanitize_rel_path(&app.pg_rename_buf) {
+                            let dup = app
+                                .pg_files
+                                .iter()
+                                .enumerate()
+                                .any(|(i, f)| i != app.pg_active_file && f.path == clean);
+                            if !dup {
+                                if let Some(cur) = app.pg_files.get_mut(app.pg_active_file) {
+                                    let old_p = cur.path.clone();
+                                    cur.path = clean.clone();
+                                    mark_stream_edited(app, &old_p);
+                                    mark_stream_edited(app, &clean);
+                                }
+                                app.pg_rename_open = false;
+                            } else {
+                                app.pg_error = Some("Ya existe un archivo con esa ruta.".into());
+                            }
+                        }
+                    }
+                    if secondary_button(ui, p, "Cancelar").clicked() {
+                        app.pg_rename_open = false;
+                    }
+                });
             }
+
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let mut remove_idx: Option<usize> = None;
+                let total_files = app.pg_files.len();
+                for (idx, file) in app.pg_files.iter().enumerate() {
+                    if ui
+                        .selectable_label(app.pg_active_file == idx, &file.path)
+                        .clicked()
+                    {
+                        app.pg_active_file = idx;
+                        app.pg_stream_follow_tab = false;
+                        app.pg_rename_open = false;
+                    }
+                    if total_files > 1 && ui.small_button("×").clicked() {
+                        remove_idx = Some(idx);
+                    }
+                }
+                if let Some(idx) = remove_idx {
+                    let rp = app.pg_files[idx].path.clone();
+                    mark_stream_edited(app, &rp);
+                    app.pg_files.remove(idx);
+                    if app.pg_active_file >= app.pg_files.len() {
+                        app.pg_active_file = app.pg_files.len().saturating_sub(1);
+                    }
+                }
+            });
         });
-        ui.separator();
+        ui.add_space(6.0);
 
         let show_console = desktop_compiler_supported();
         let editor_h = if show_console {
-            (ui.available_height() * 0.54).max(180.0)
+            (ui.available_height() * 0.50).max(170.0)
         } else {
-            (ui.available_height() - 130.0).max(200.0)
+            (ui.available_height() - 130.0).max(190.0)
         };
 
         egui::ScrollArea::vertical()
@@ -485,12 +611,18 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             .max_height(editor_h)
             .show(ui, |ui| {
                 if let Some(file) = app.pg_files.get_mut(app.pg_active_file) {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut file.content)
-                            .code_editor()
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(16),
-                    );
+                    let edited_path = file.path.clone();
+                    if ui
+                        .add(
+                            egui::TextEdit::multiline(&mut file.content)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(15),
+                        )
+                        .changed()
+                    {
+                        mark_stream_edited(app, &edited_path);
+                    }
                 }
             });
 
@@ -643,6 +775,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     if generate && !app.pg_prompt.trim().is_empty() {
         let prompt = app.pg_prompt.trim().to_string();
         if app.offline_mode || app.token.is_none() {
+            app.pg_stream_follow_tab = true;
+            app.pg_stream_user_edited.clear();
             if app.pg_mode == PlaygroundMode::WebLive {
                 app.pg_html.clear();
                 app.pg_css.clear();

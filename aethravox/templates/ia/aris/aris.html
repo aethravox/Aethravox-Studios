@@ -5,7 +5,12 @@
 {% block tagline %}Tu asistente de inteligencia artificial{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="/static/css/aris.css?v=3">
+<link rel="stylesheet" href="/static/css/aris.css?v=4">
+<style>
+.aris-code-actions { display: inline-flex; align-items: center; gap: 6px; }
+.aris-pg-btn { border: 1px solid rgba(168, 85, 247, 0.48); background: rgba(168, 85, 247, 0.16); color: #f3e8ff; border-radius: 6px; padding: 2px 8px; font-size: 0.72rem; cursor: pointer; }
+.aris-pg-btn:hover { background: rgba(168, 85, 247, 0.30); border-color: rgba(192, 132, 252, 0.8); }
+</style>
 {% endblock %}
 
 {% block sidebar %}{% include "_sidebar.html" %}{% endblock %}
@@ -1060,7 +1065,7 @@ function formatMessage(text) {
 
     return parts.map(p => {
         if (p.type === 'code') {
-            return '<div class="aris-code-block"><div class="aris-code-head"><span>' + escapeHtml(p.lang) + '</span><button type="button" class="aris-copy-btn" onclick="copyCodeBlock(this)">Copiar</button></div><pre><code>' + escapeHtml(p.value.replace(/\n$/, '')) + '</code></pre></div>';
+            return '<div class="aris-code-block" data-lang="' + escapeHtml(p.lang) + '"><div class="aris-code-head"><span>' + escapeHtml(p.lang) + '</span><div class="aris-code-actions"><button type="button" class="aris-pg-btn" onclick="sendCodeToPlayground(this)" title="Abrir directo en Playground">🧪 A Playground</button><button type="button" class="aris-copy-btn" onclick="copyCodeBlock(this)">Copiar</button></div></div><pre><code>' + escapeHtml(p.value.replace(/\n$/, '')) + '</code></pre></div>';
         }
         let html = escapeHtml(p.value);
         html = html.replace(/\n/g, '<br>');
@@ -1068,6 +1073,104 @@ function formatMessage(text) {
         html = html.replace(/`([^`]+?)`/g, '<code class="aris-inline-code">$1</code>');
         return html;
     }).join('');
+}
+
+const PG_HANDOFF_KEY = 'aethravox_playground_handoff_v1';
+
+function inferPgPathHint(code, lang, idx, usedSet) {
+    const firstLines = String(code || '').split('\n').slice(0, 3);
+    for (const line of firstLines) {
+        const m = line.match(/^\s*(?:\/\/|#|\/\*|<!--)\s*(?:file|archivo|path)?\s*:?\s*([A-Za-z0-9_.\-\/]+\.[A-Za-z0-9_]+)\s*(?:\*\/|-->)?\s*$/i);
+        if (m && m[1] && !m[1].includes('..')) {
+            const clean = m[1].replace(/^\/+/, '');
+            if (!usedSet.has(clean)) { usedSet.add(clean); return clean; }
+        }
+    }
+    let base = 'archivo_' + idx + '.txt';
+    if (lang === 'toml' || lang === 'cargo') base = usedSet.has('Cargo.toml') ? ('config_' + idx + '.toml') : 'Cargo.toml';
+    else if (lang === 'rust' || lang === 'rs') base = usedSet.has('src/main.rs') ? ('src/mod_' + idx + '.rs') : 'src/main.rs';
+    else if (lang === 'html' || lang === 'htm') base = 'index.html';
+    else if (lang === 'css' || lang === 'scss') base = 'styles.css';
+    else if (lang === 'js' || lang === 'javascript' || lang === 'mjs') base = 'app.js';
+    else if (lang === 'ts' || lang === 'typescript') base = 'main.ts';
+    else if (lang === 'py' || lang === 'python') base = 'main.py';
+    else if (lang === 'json') base = 'data.json';
+    else if (lang === 'sh' || lang === 'bash') base = 'run.sh';
+    else if (lang === 'sql') base = 'schema.sql';
+    else if (lang === 'md' || lang === 'markdown') base = 'README.md';
+    else if (lang && /^[a-z0-9_-]+$/.test(lang) && lang !== 'código' && lang !== 'codigo') base = 'archivo_' + idx + '.' + lang;
+
+    let candidate = base;
+    let n = 2;
+    while (usedSet.has(candidate)) {
+        const dot = base.lastIndexOf('.');
+        candidate = dot > 0 ? (base.slice(0, dot) + '_' + n + base.slice(dot)) : (base + '_' + n);
+        n++;
+    }
+    usedSet.add(candidate);
+    return candidate;
+}
+
+function sendCodeToPlayground(btn) {
+    const block = btn.closest('.aris-code-block');
+    if (!block) return;
+    const msgEl = btn.closest('.aris-message') || block.parentElement;
+    const blocks = msgEl ? Array.from(msgEl.querySelectorAll('.aris-code-block')) : [block];
+    const items = blocks.map(el => ({
+        el,
+        lang: String(el.dataset.lang || '').toLowerCase().trim(),
+        code: el.querySelector('code')?.textContent || ''
+    })).filter(it => it.code.trim().length > 0);
+    if (!items.length) return;
+
+    const clickedItem = items.find(it => it.el === block) || items[0];
+    const isWebLang = (l) => ['html', 'htm', 'css', 'scss', 'js', 'javascript', 'mjs', 'svg'].includes(l);
+    const isRustLang = (l) => ['rust', 'rs', 'toml', 'cargo'].includes(l);
+    const allWeb = items.every(it => isWebLang(it.lang));
+    const hasRust = items.some(it => isRustLang(it.lang));
+
+    let payload;
+    if (isWebLang(clickedItem.lang) && (allWeb || !hasRust)) {
+        let html = '', css = '', js = '';
+        for (const it of items) {
+            if (it.lang === 'html' || it.lang === 'htm' || it.lang === 'svg') html = it.code;
+            else if (it.lang === 'css' || it.lang === 'scss') css = it.code;
+            else if (it.lang === 'js' || it.lang === 'javascript' || it.lang === 'mjs') js = it.code;
+        }
+        if (clickedItem.lang === 'html' || clickedItem.lang === 'htm' || clickedItem.lang === 'svg') html = clickedItem.code;
+        else if (clickedItem.lang === 'css' || clickedItem.lang === 'scss') css = clickedItem.code;
+        else js = clickedItem.code;
+        payload = { mode: 'web', html, css, js, ts: Date.now() };
+    } else {
+        const used = new Set();
+        const files = [];
+        let activeFilePath = null;
+        items.forEach((it, idx) => {
+            const path = inferPgPathHint(it.code, it.lang, idx + 1, used);
+            files.push({ path, content: it.code });
+            if (it === clickedItem) activeFilePath = path;
+        });
+        const rustDetected = hasRust || files.some(f => f.path.endsWith('.rs') || f.path === 'Cargo.toml');
+        if (rustDetected && !files.some(f => f.path === 'Cargo.toml')) {
+            files.unshift({
+                path: 'Cargo.toml',
+                content: '[package]\nname = "aethravox_app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n'
+            });
+        }
+        payload = {
+            mode: rustDetected ? 'rust' : 'multi',
+            files,
+            activeFilePath: activeFilePath || files[0].path,
+            ts: Date.now()
+        };
+    }
+
+    try {
+        localStorage.setItem(PG_HANDOFF_KEY, JSON.stringify(payload));
+        window.location.href = '/playground';
+    } catch (e) {
+        console.error('No se pudo abrir Playground:', e);
+    }
 }
 
 function copyCodeBlock(btn) {

@@ -64,7 +64,8 @@
         <div class="playground-aris-row">
             <input type="text" id="aris-pg-prompt" class="form-input" style="margin:0;flex:1;"
                 placeholder="Pídele a Aris HTML, CSS y JS (ej: Crea una landing de estudio musical con botones)...">
-            <button type="button" id="aris-pg-skip" class="btn btn-secondary btn-sm" hidden>Completar</button>
+            <button type="button" id="aris-pg-stop" class="btn btn-secondary btn-sm" hidden>⏹ Detener</button>
+            <button type="button" id="aris-pg-skip" class="btn btn-secondary btn-sm" hidden>✔ Completar</button>
             <button type="button" id="aris-pg-generate" class="btn btn-primary btn-sm">Generar código</button>
         </div>
         <div id="aris-pg-note" class="muted small" hidden style="margin-top:6px;"></div>
@@ -84,17 +85,22 @@
                 <button type="button" class="editor-tab active" data-tab="html">HTML</button>
                 <button type="button" class="editor-tab" data-tab="css">CSS</button>
                 <button type="button" class="editor-tab" data-tab="js">JS</button>
-                <button type="button" id="btn-copy-active" class="pg-tab-tool" title="Copiar archivo actual">📋 Copiar</button>
+                <button type="button" id="btn-web-add-files" class="pg-tab-tool" title="Pasar a modo multi-archivo para crear más archivos">+ Añadir archivos</button>
+                <button type="button" id="btn-copy-active" class="pg-tab-tool" style="margin-left:6px;" title="Copiar archivo actual">📋 Copiar</button>
+            </div>
+
+            <!-- Barra explícita de gestión de archivos (Multi-archivo / Rust) -->
+            <div class="pg-file-actions-bar" id="multi-file-actions" hidden>
+                <input type="text" id="pg-new-filename-input" class="pg-inline-file-input" placeholder="src/nuevo.rs o index.html" autocomplete="off">
+                <button type="button" id="btn-new-file" class="btn btn-primary btn-sm">+ Crear archivo</button>
+                <button type="button" id="btn-rename-file" class="btn btn-secondary btn-sm" title="Renombrar archivo actual">✎ Renombrar</button>
+                <button type="button" id="btn-delete-file" class="btn btn-secondary btn-sm pg-btn-danger" title="Borrar archivo actual">🗑 Borrar</button>
+                <button type="button" id="btn-copy-multi" class="btn btn-secondary btn-sm" title="Copiar código del archivo actual">📋 Copiar</button>
             </div>
 
             <!-- Tabs multi-archivo (Rust / Libre) -->
             <div class="editor-tabs pg-multi-tabs-bar" id="multi-editor-tabs" hidden>
                 <div id="multi-tabs-list" class="pg-multi-tabs-list"></div>
-                <div class="pg-multi-tab-tools">
-                    <button type="button" id="btn-new-file" class="pg-tab-tool" title="Crear nuevo archivo">+ Archivo</button>
-                    <button type="button" id="btn-rename-file" class="pg-tab-tool" title="Renombrar archivo actual">✎</button>
-                    <button type="button" id="btn-copy-multi" class="pg-tab-tool" title="Copiar código del archivo actual">📋</button>
-                </div>
             </div>
 
             <div class="editor-panels">
@@ -109,7 +115,7 @@
                     placeholder="// JavaScript puro (sin imports, sin fetch externo)&#10;document.getElementById('b').addEventListener('click', () => {&#10;  alert('¡Hola desde JS!');&#10;});"></textarea>
                 <textarea id="editor-multifile" class="editor-panel" hidden
                     spellcheck="false" autocomplete="off" autocapitalize="off"
-                    placeholder="// Selecciona o crea un archivo para editar..."></textarea>
+                    placeholder="// Selecciona o crea un archivo arriba para editar..."></textarea>
             </div>
         </div>
 
@@ -205,6 +211,7 @@
 
     const STORAGE_KEY = 'aethravox_playground_v1';
     const MULTI_STORAGE_KEY = 'aethravox_playground_multi_v1';
+    const HANDOFF_STORAGE_KEY = 'aethravox_playground_handoff_v1';
     const IDB_NAME = 'aethravox_playground_db';
     const IDB_STORE = 'handles';
     const RUN_DEBOUNCE_MS = 500;
@@ -221,6 +228,8 @@
     const autoRun = document.getElementById('auto-run');
     const webEditorTabs = document.getElementById('web-editor-tabs');
     const multiEditorTabs = document.getElementById('multi-editor-tabs');
+    const multiFileActions = document.getElementById('multi-file-actions');
+    const newFilenameInput = document.getElementById('pg-new-filename-input');
     const multiTabsList = document.getElementById('multi-tabs-list');
     const rightPaneTitle = document.getElementById('right-pane-title');
     const webPreviewControls = document.getElementById('web-preview-controls');
@@ -239,6 +248,8 @@
     let dirHandle = null;
     let folderSyncTimer = null;
     let pgStreamToken = 0;
+    let streamFollowsTab = true;
+    const streamUserEditedTargets = new Set();
 
     let projectFiles = [
         {
@@ -517,6 +528,65 @@
         if (f) f.content = multiEditor.value;
     }
 
+    function deleteFileByPath(targetPath) {
+        if (projectFiles.length <= 1) {
+            flashStatus('Debe quedar al menos un archivo en el proyecto.', 'warning', 1800);
+            return;
+        }
+        if (!confirm('¿Eliminar "' + targetPath + '"?')) return;
+        streamFollowsTab = false;
+        streamUserEditedTargets.add(targetPath);
+        projectFiles = projectFiles.filter(x => x.path !== targetPath);
+        if (activeFilePath === targetPath) activeFilePath = projectFiles[0].path;
+        renderMultiTabs();
+        loadActiveMultiEditor();
+        saveMultiLocal();
+        flashStatus('Archivo eliminado: ' + targetPath, 'info', 1500);
+    }
+
+    function renameFileByPath(targetPath) {
+        const cur = projectFiles.find(f => f.path === targetPath);
+        if (!cur) return;
+        const raw = prompt('Nueva ruta para "' + cur.path + '":', cur.path);
+        if (!raw) return;
+        const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!clean || clean.includes('..') || clean === cur.path) return;
+        if (projectFiles.some(f => f.path === clean)) {
+            flashStatus('Ya existe un archivo con esa ruta', 'warning', 2000);
+            return;
+        }
+        streamFollowsTab = false;
+        streamUserEditedTargets.add(cur.path);
+        streamUserEditedTargets.add(clean);
+        if (activeFilePath === cur.path) activeFilePath = clean;
+        cur.path = clean;
+        renderMultiTabs();
+        saveMultiLocal();
+    }
+
+    function createOrSelectMultiFile(rawName) {
+        syncActiveMultiEditorToMemory();
+        const fallback = currentMode === 'rust' ? 'src/nuevo.rs' : 'nuevo.txt';
+        const candidate = (rawName || '').trim() || prompt('Ruta del nuevo archivo (ej. src/game.rs, index.html):', fallback);
+        if (!candidate) return;
+        const clean = candidate.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!clean || clean.includes('..')) {
+            flashStatus('Ruta inválida', 'error', 2000);
+            return;
+        }
+        streamFollowsTab = false;
+        streamUserEditedTargets.add(clean);
+        if (!projectFiles.some(f => f.path === clean)) {
+            projectFiles.push({ path: clean, content: '' });
+        }
+        activeFilePath = clean;
+        if (newFilenameInput) newFilenameInput.value = '';
+        renderMultiTabs();
+        loadActiveMultiEditor();
+        saveMultiLocal();
+        if (multiEditor) multiEditor.focus();
+    }
+
     function renderMultiTabs() {
         if (!multiTabsList) return;
         if (!projectFiles.length) {
@@ -533,7 +603,10 @@
             btn.type = 'button';
             btn.className = 'editor-tab' + (file.path === activeFilePath ? ' active' : '');
             btn.textContent = file.path;
-            btn.addEventListener('click', () => selectMultiFile(file.path));
+            btn.addEventListener('click', () => {
+                streamFollowsTab = false;
+                selectMultiFile(file.path);
+            });
             wrap.appendChild(btn);
 
             if (projectFiles.length > 1) {
@@ -544,20 +617,18 @@
                 del.title = 'Eliminar ' + file.path;
                 del.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    if (!confirm('¿Eliminar "' + file.path + '"?')) return;
-                    projectFiles = projectFiles.filter(x => x.path !== file.path);
-                    if (activeFilePath === file.path) activeFilePath = projectFiles[0].path;
-                    renderMultiTabs();
-                    loadActiveMultiEditor();
-                    saveMultiLocal();
+                    deleteFileByPath(file.path);
                 });
                 wrap.appendChild(del);
             }
             multiTabsList.appendChild(wrap);
         });
 
+        const delBtn = document.getElementById('btn-delete-file');
+        if (delBtn) delBtn.disabled = projectFiles.length <= 1;
+
         const active = getActiveMultiFile();
-        if (multiEditor && active) {
+        if (multiEditor && active && multiEditor.value !== active.content) {
             multiEditor.value = active.content;
         }
         renderFilesSummaryList();
@@ -583,12 +654,47 @@
         filesCountEl.textContent = projectFiles.length + (projectFiles.length === 1 ? ' archivo' : ' archivos');
         filesListEl.innerHTML = '';
         projectFiles.forEach((f) => {
-            const row = document.createElement('button');
-            row.type = 'button';
+            const row = document.createElement('div');
             row.className = 'pg-file-row' + (f.path === activeFilePath ? ' active' : '');
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'pg-file-row-open';
             const lines = f.content ? f.content.split('\n').length : 0;
-            row.innerHTML = '<span>📄 ' + escapeHtml(f.path) + '</span><span class="muted small">' + lines + ' líneas</span>';
-            row.addEventListener('click', () => selectMultiFile(f.path));
+            openBtn.innerHTML = '<span>📄 ' + escapeHtml(f.path) + '</span><span class="muted small">' + lines + ' líneas</span>';
+            openBtn.addEventListener('click', () => {
+                streamFollowsTab = false;
+                selectMultiFile(f.path);
+            });
+
+            const acts = document.createElement('div');
+            acts.className = 'pg-file-row-acts';
+
+            const renBtn = document.createElement('button');
+            renBtn.type = 'button';
+            renBtn.className = 'pg-mini-btn';
+            renBtn.textContent = '✎';
+            renBtn.title = 'Renombrar ' + f.path;
+            renBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                renameFileByPath(f.path);
+            });
+            acts.appendChild(renBtn);
+
+            if (projectFiles.length > 1) {
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'pg-mini-btn pg-mini-del';
+                delBtn.textContent = '🗑';
+                delBtn.title = 'Borrar ' + f.path;
+                delBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    deleteFileByPath(f.path);
+                });
+                acts.appendChild(delBtn);
+            }
+
+            row.appendChild(openBtn);
+            row.appendChild(acts);
             filesListEl.appendChild(row);
         });
     }
@@ -635,6 +741,7 @@
         if (currentMode === 'web') {
             webEditorTabs.hidden = false;
             multiEditorTabs.hidden = true;
+            if (multiFileActions) multiFileActions.hidden = true;
             multiEditor.hidden = true;
             multiEditor.classList.remove('active');
             const activeTab = document.querySelector('#web-editor-tabs .editor-tab.active');
@@ -652,6 +759,7 @@
         } else {
             webEditorTabs.hidden = true;
             multiEditorTabs.hidden = false;
+            if (multiFileActions) multiFileActions.hidden = false;
             Object.values(editors).forEach(el => { el.hidden = true; el.classList.remove('active'); });
             multiEditor.hidden = false;
             multiEditor.classList.add('active');
@@ -681,6 +789,7 @@
     // ====== Tabs Web ======
     document.querySelectorAll('#web-editor-tabs .editor-tab').forEach(tab => {
         tab.addEventListener('click', () => {
+            streamFollowsTab = false;
             const target = tab.dataset.tab;
             document.querySelectorAll('#web-editor-tabs .editor-tab').forEach(t => t.classList.remove('active'));
             tab.classList.add('active');
@@ -691,6 +800,24 @@
             if (editors[target]) editors[target].focus();
         });
     });
+
+    const btnWebAddFiles = document.getElementById('btn-web-add-files');
+    if (btnWebAddFiles) {
+        btnWebAddFiles.addEventListener('click', () => {
+            const migrated = [
+                { path: 'index.html', content: editors.html.value },
+                { path: 'styles.css', content: editors.css.value },
+                { path: 'app.js', content: editors.js.value },
+            ];
+            projectFiles = migrated;
+            activeFilePath = 'index.html';
+            currentMode = 'multi';
+            showPreviewInMulti = true;
+            updateModeUI();
+            saveMultiLocal();
+            flashStatus('Modo Multi-Archivo activado: ya puedes crear, renombrar o borrar archivos.', 'info', 2200);
+        });
+    }
 
     document.querySelectorAll('.pg-mode-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -758,7 +885,10 @@
         }
     }
 
-    function scheduleAutoRun() {
+    function onUserInputInEditor(targetKey) {
+        // Nunca bloquear ni pisar al usuario mientras Aris escribe en vivo
+        streamFollowsTab = false;
+        streamUserEditedTargets.add(targetKey);
         if (currentMode === 'web') {
             scheduleFolderAutoWrite();
             if (!autoRun.checked) return;
@@ -781,8 +911,12 @@
         statusEl._timer = setTimeout(() => { statusEl.hidden = true; }, duration || 2000);
     }
 
-    Object.values(editors).forEach(el => el.addEventListener('input', scheduleAutoRun));
-    if (multiEditor) multiEditor.addEventListener('input', scheduleAutoRun);
+    Object.entries(editors).forEach(([key, el]) => {
+        el.addEventListener('input', () => onUserInputInEditor(key));
+    });
+    if (multiEditor) {
+        multiEditor.addEventListener('input', () => onUserInputInEditor(activeFilePath));
+    }
 
     // ====== Botones Toolbar y Workspace ======
     document.getElementById('btn-folder-grant').addEventListener('click', pickFolderForAris);
@@ -868,6 +1002,8 @@
     });
 
     document.getElementById('btn-clear').addEventListener('click', () => {
+        pgStreamToken++;
+        hideStreamButtons();
         if (currentMode === 'web') {
             if (!confirm('¿Vaciar los tres editores HTML/CSS/JS?')) return;
             Object.values(editors).forEach(el => { el.value = ''; });
@@ -938,40 +1074,25 @@
         setTimeout(() => URL.revokeObjectURL(url), 5000);
     });
 
-    // Botones archivo multi-archivo (+ Archivo, Renombrar, Copiar)
+    // Botones archivo multi-archivo (+ Crear, Renombrar, Borrar, Copiar)
     document.getElementById('btn-new-file').addEventListener('click', () => {
-        syncActiveMultiEditorToMemory();
-        const raw = prompt('Ruta del nuevo archivo (ej. src/game.rs, README.md):', 'src/nuevo.rs');
-        if (!raw) return;
-        const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-        if (!clean || clean.includes('..')) {
-            flashStatus('Ruta inválida', 'error', 2000);
-            return;
-        }
-        if (!projectFiles.some(f => f.path === clean)) {
-            projectFiles.push({ path: clean, content: '' });
-        }
-        activeFilePath = clean;
-        renderMultiTabs();
-        saveMultiLocal();
-        if (multiEditor) multiEditor.focus();
+        createOrSelectMultiFile(newFilenameInput ? newFilenameInput.value : '');
     });
-
+    if (newFilenameInput) {
+        newFilenameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                createOrSelectMultiFile(newFilenameInput.value);
+            }
+        });
+    }
     document.getElementById('btn-rename-file').addEventListener('click', () => {
         const cur = getActiveMultiFile();
-        if (!cur) return;
-        const raw = prompt('Nueva ruta para "' + cur.path + '":', cur.path);
-        if (!raw) return;
-        const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-        if (!clean || clean.includes('..') || clean === cur.path) return;
-        if (projectFiles.some(f => f.path === clean)) {
-            flashStatus('Ya existe un archivo con esa ruta', 'warning', 2000);
-            return;
-        }
-        cur.path = clean;
-        activeFilePath = clean;
-        renderMultiTabs();
-        saveMultiLocal();
+        if (cur) renameFileByPath(cur.path);
+    });
+    document.getElementById('btn-delete-file').addEventListener('click', () => {
+        const cur = getActiveMultiFile();
+        if (cur) deleteFileByPath(cur.path);
     });
 
     function copyText(txt, msg) {
@@ -1036,12 +1157,43 @@
         }
     } catch (_) {}
 
+    // Cargar handoff desde Aris Chat si existe
+    let handoffLoadedMsg = null;
+    try {
+        const rawH = localStorage.getItem(HANDOFF_STORAGE_KEY);
+        if (rawH) {
+            localStorage.removeItem(HANDOFF_STORAGE_KEY);
+            const h = JSON.parse(rawH);
+            if (h && (h.mode === 'web' || h.mode === 'rust' || h.mode === 'multi')) {
+                currentMode = h.mode;
+                if (h.mode === 'web') {
+                    editors.html.value = typeof h.html === 'string' ? h.html : '';
+                    editors.css.value  = typeof h.css === 'string' ? h.css : '';
+                    editors.js.value   = typeof h.js === 'string' ? h.js : '';
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                        html: editors.html.value, css: editors.css.value, js: editors.js.value, ts: Date.now()
+                    }));
+                } else if (Array.isArray(h.files) && h.files.length) {
+                    projectFiles = h.files.map(f => ({ path: String(f.path), content: String(f.content || '') }));
+                    activeFilePath = h.activeFilePath && projectFiles.some(f => f.path === h.activeFilePath)
+                        ? h.activeFilePath
+                        : projectFiles[0].path;
+                    saveMultiLocal();
+                }
+                handoffLoadedMsg = '🧪 Código cargado directo desde Aris Chat';
+            }
+        }
+    } catch (_) {}
+
     // Intentar recuperar permiso de carpeta anterior si sigue concedido
     loadStoredDirHandle().then(async (h) => {
         if (h) {
             const ok = await ensureFolderPermission(h, false);
             if (ok) {
                 dirHandle = h;
+                if (handoffLoadedMsg) {
+                    writeProjectToDirHandle(false).catch(() => {});
+                }
             }
         }
         updateFolderUI();
@@ -1051,9 +1203,20 @@
     const pgPrompt = document.getElementById('aris-pg-prompt');
     const pgBtn = document.getElementById('aris-pg-generate');
     const pgSkipBtn = document.getElementById('aris-pg-skip');
+    const pgStopBtn = document.getElementById('aris-pg-stop');
     const pgNote = document.getElementById('aris-pg-note');
 
     let streamApplyComplete = null;
+
+    function hideStreamButtons() {
+        if (pgSkipBtn) pgSkipBtn.hidden = true;
+        if (pgStopBtn) pgStopBtn.hidden = true;
+    }
+
+    function showStreamButtons() {
+        if (pgSkipBtn) pgSkipBtn.hidden = false;
+        if (pgStopBtn) pgStopBtn.hidden = false;
+    }
 
     function switchPlaygroundTab(tabKey) {
         const tab = document.querySelector(`#web-editor-tabs .editor-tab[data-tab="${tabKey}"]`);
@@ -1069,7 +1232,9 @@
 
     function streamCodeIntoEditors(data) {
         const myToken = ++pgStreamToken;
-        if (pgSkipBtn) pgSkipBtn.hidden = false;
+        streamFollowsTab = true;
+        streamUserEditedTargets.clear();
+        showStreamButtons();
 
         if (currentMode === 'web') {
             const stages = [
@@ -1079,21 +1244,21 @@
             ].filter(s => s.text.length > 0);
 
             streamApplyComplete = () => {
-                editors.html.value = typeof data.html === 'string' ? data.html : '';
-                editors.css.value  = typeof data.css === 'string' ? data.css : '';
-                editors.js.value   = typeof data.js === 'string' ? data.js : '';
+                if (!streamUserEditedTargets.has('html')) editors.html.value = typeof data.html === 'string' ? data.html : '';
+                if (!streamUserEditedTargets.has('css'))  editors.css.value  = typeof data.css === 'string' ? data.css : '';
+                if (!streamUserEditedTargets.has('js'))   editors.js.value   = typeof data.js === 'string' ? data.js : '';
                 pgStreamToken++;
-                if (pgSkipBtn) pgSkipBtn.hidden = true;
+                hideStreamButtons();
                 run();
                 writeProjectToDirHandle(false).catch(() => {});
             };
 
-            editors.html.value = '';
-            editors.css.value = '';
-            editors.js.value = '';
+            if (!streamUserEditedTargets.has('html')) editors.html.value = '';
+            if (!streamUserEditedTargets.has('css'))  editors.css.value = '';
+            if (!streamUserEditedTargets.has('js'))   editors.js.value = '';
 
             if (!stages.length) {
-                if (pgSkipBtn) pgSkipBtn.hidden = true;
+                hideStreamButtons();
                 run();
                 return Promise.resolve();
             }
@@ -1101,13 +1266,13 @@
             let stageIdx = 0;
             let charIdx = 0;
             let lastPreviewAt = 0;
-            switchPlaygroundTab(stages[0].key);
+            if (streamFollowsTab) switchPlaygroundTab(stages[0].key);
 
             return new Promise((resolve) => {
                 function tick(now) {
                     if (myToken !== pgStreamToken) { resolve(); return; }
                     if (stageIdx >= stages.length) {
-                        if (pgSkipBtn) pgSkipBtn.hidden = true;
+                        hideStreamButtons();
                         run();
                         try {
                             localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -1119,6 +1284,12 @@
                         return;
                     }
                     const stage = stages[stageIdx];
+                    if (streamUserEditedTargets.has(stage.key)) {
+                        stageIdx++;
+                        charIdx = 0;
+                        requestAnimationFrame(tick);
+                        return;
+                    }
                     const el = editors[stage.key];
                     const step = Math.max(10, Math.min(34, Math.ceil(stage.text.length / 85)));
                     charIdx = Math.min(stage.text.length, charIdx + step);
@@ -1126,9 +1297,9 @@
                     el.scrollTop = el.scrollHeight;
                     if (pgNote) {
                         pgNote.hidden = false;
-                        pgNote.textContent = 'Aris está escribiendo ' + stage.label + ' en tiempo real…';
+                        pgNote.textContent = 'Aris está escribiendo ' + stage.label + ' (puedes editar otros archivos sin esperar)…';
                     }
-                    if (now - lastPreviewAt > 160 && stage.key !== 'js') {
+                    if (now - lastPreviewAt > 180 && stage.key !== 'js') {
                         lastPreviewAt = now;
                         run();
                     }
@@ -1136,7 +1307,9 @@
                         run();
                         stageIdx++;
                         charIdx = 0;
-                        if (stageIdx < stages.length) switchPlaygroundTab(stages[stageIdx].key);
+                        if (stageIdx < stages.length && streamFollowsTab) {
+                            switchPlaygroundTab(stages[stageIdx].key);
+                        }
                     }
                     requestAnimationFrame(tick);
                 }
@@ -1144,37 +1317,49 @@
             });
         }
 
-        // Modo Multi-Archivo (Rust / Proyecto Libre)
+        // Modo Multi-Archivo (Rust / Proyecto Libre) — NO bloquea pestañas ni borra ediciones del usuario
         const targetFiles = Array.isArray(data.files) && data.files.length
             ? data.files.map(f => ({ path: String(f.path), content: String(f.content || '') }))
             : [{ path: 'src/main.rs', content: '// Generado por Aris\n' }];
 
+        // Preparar placeholders solo para archivos que no editó el usuario
+        targetFiles.forEach((tf) => {
+            if (!streamUserEditedTargets.has(tf.path)) {
+                const ex = projectFiles.find(x => x.path === tf.path);
+                if (ex) ex.content = '';
+                else projectFiles.push({ path: tf.path, content: '' });
+            }
+        });
+
         streamApplyComplete = () => {
-            projectFiles = targetFiles.map(f => ({ path: f.path, content: f.content }));
-            activeFilePath = data.entry_file && projectFiles.some(f => f.path === data.entry_file)
-                ? data.entry_file
-                : projectFiles[0].path;
+            targetFiles.forEach((tf) => {
+                if (streamUserEditedTargets.has(tf.path)) return;
+                const ex = projectFiles.find(x => x.path === tf.path);
+                if (ex) ex.content = tf.content;
+                else projectFiles.push({ path: tf.path, content: tf.content });
+            });
             pgStreamToken++;
-            if (pgSkipBtn) pgSkipBtn.hidden = true;
+            hideStreamButtons();
             renderMultiTabs();
             saveMultiLocal();
             writeProjectToDirHandle(false).catch(() => {});
         };
 
-        projectFiles = targetFiles.map(f => ({ path: f.path, content: '' }));
         let fIdx = 0;
         let charIdx = 0;
-        activeFilePath = projectFiles[0].path;
+        if (streamFollowsTab) {
+            activeFilePath = targetFiles[0].path;
+        }
         renderMultiTabs();
 
         return new Promise((resolve) => {
             function tick() {
                 if (myToken !== pgStreamToken) { resolve(); return; }
                 if (fIdx >= targetFiles.length) {
-                    if (pgSkipBtn) pgSkipBtn.hidden = true;
-                    activeFilePath = data.entry_file && projectFiles.some(f => f.path === data.entry_file)
-                        ? data.entry_file
-                        : projectFiles[0].path;
+                    hideStreamButtons();
+                    if (streamFollowsTab && data.entry_file && projectFiles.some(f => f.path === data.entry_file)) {
+                        activeFilePath = data.entry_file;
+                    }
                     renderMultiTabs();
                     saveMultiLocal();
                     writeProjectToDirHandle(false).then((wrote) => {
@@ -1184,23 +1369,31 @@
                     return;
                 }
                 const target = targetFiles[fIdx];
-                if (activeFilePath !== target.path) {
+                if (streamUserEditedTargets.has(target.path)) {
+                    fIdx++;
+                    charIdx = 0;
+                    requestAnimationFrame(tick);
+                    return;
+                }
+                if (charIdx === 0 && streamFollowsTab && activeFilePath !== target.path) {
                     activeFilePath = target.path;
                     renderMultiTabs();
                 }
                 const step = Math.max(12, Math.min(40, Math.ceil(target.content.length / 80)));
                 charIdx = Math.min(target.content.length, charIdx + step);
                 const partial = target.content.slice(0, charIdx);
-                projectFiles[fIdx].content = partial;
-                if (multiEditor) {
+                const dest = projectFiles.find(x => x.path === target.path);
+                if (dest) dest.content = partial;
+                if (multiEditor && activeFilePath === target.path) {
                     multiEditor.value = partial;
                     multiEditor.scrollTop = multiEditor.scrollHeight;
                 }
                 if (pgNote) {
                     pgNote.hidden = false;
-                    pgNote.textContent = 'Aris está escribiendo ' + target.path + ' en tiempo real…';
+                    pgNote.textContent = 'Aris está escribiendo ' + target.path + ' (puedes editar/crear archivos libremente)…';
                 }
                 if (charIdx >= target.content.length) {
+                    renderFilesSummaryList();
                     fIdx++;
                     charIdx = 0;
                 }
@@ -1215,19 +1408,27 @@
             if (typeof streamApplyComplete === 'function') streamApplyComplete();
         });
     }
+    if (pgStopBtn) {
+        pgStopBtn.addEventListener('click', () => {
+            pgStreamToken++;
+            hideStreamButtons();
+            if (pgNote) pgNote.textContent = 'Escritura en vivo detenida. Tus archivos quedan tal como están.';
+        });
+    }
 
     async function generateWithAris(promptText, compilerErrors) {
         const clean = (promptText || '').trim();
         const errClean = (compilerErrors || '').trim();
         if ((!clean && !errClean) || !pgBtn) return;
         pgStreamToken++;
+        hideStreamButtons();
         pgBtn.disabled = true;
         pgBtn.textContent = 'Generando...';
         if (pgNote) {
             pgNote.hidden = false;
             pgNote.textContent = errClean
-                ? 'Aris está analizando el error y corrigiendo el proyecto…'
-                : 'Aris está preparando el código…';
+                ? 'Aris está analizando el error (puedes seguir editando archivos mientras responde)…'
+                : 'Aris está generando el código (los archivos siguen editables)…';
         }
         try {
             const payload = {
@@ -1295,6 +1496,9 @@
 
     updateModeUI();
     updateFolderUI();
+    if (handoffLoadedMsg) {
+        flashStatus(handoffLoadedMsg, 'success', 2800);
+    }
     if (currentMode === 'web') setTimeout(run, 200);
 })();
 </script>
@@ -1364,8 +1568,32 @@
     color: var(--verde, #34d399);
     border-color: rgba(0,255,136,0.3);
 }
+.pg-file-actions-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--negro-oscuro, #07040F);
+    border-bottom: 1px solid var(--fondo, #1E1830);
+}
+.pg-inline-file-input {
+    flex: 1 1 150px;
+    min-width: 120px;
+    background: var(--negro, #06030C);
+    color: var(--blanco, #f8fafc);
+    border: 1px solid var(--obsidiana-borde, #241C38);
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 0.8rem;
+    font-family: monospace;
+}
+.pg-btn-danger:hover {
+    border-color: rgba(239,68,68,0.5) !important;
+    color: #fca5a5 !important;
+}
 .pg-multi-tabs-bar {
-    justify-content: space-between;
+    justify-content: flex-start;
     overflow-x: auto;
 }
 .pg-multi-tabs-list {
@@ -1389,14 +1617,6 @@
     font-size: 0.85rem;
 }
 .pg-file-del:hover { color: var(--rojo, #ef4444); }
-.pg-multi-tab-tools {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    flex-shrink: 0;
-    padding-bottom: 4px;
-}
 .pg-tab-tool {
     margin-left: auto;
     background: rgba(255,255,255,0.06);
@@ -1449,27 +1669,50 @@
     flex-direction: column;
     gap: 4px;
     margin-top: 8px;
-    max-height: 150px;
+    max-height: 170px;
     overflow-y: auto;
 }
 .pg-file-row {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    padding: 6px 10px;
+    gap: 6px;
+    padding: 4px 8px;
     border-radius: 7px;
     background: rgba(255,255,255,0.03);
     border: 1px solid transparent;
-    color: var(--gris-claro, #e2e8f0);
-    cursor: pointer;
-    font-size: 0.82rem;
-    text-align: left;
 }
-.pg-file-row:hover { background: rgba(255,255,255,0.07); }
 .pg-file-row.active {
     border-color: rgba(224,163,8,0.45);
     background: rgba(224,163,8,0.1);
 }
+.pg-file-row-open {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: transparent;
+    border: none;
+    color: var(--gris-claro, #e2e8f0);
+    cursor: pointer;
+    font-size: 0.82rem;
+    text-align: left;
+    padding: 3px 2px;
+}
+.pg-file-row-acts {
+    display: inline-flex;
+    gap: 4px;
+}
+.pg-mini-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: var(--gris-claro, #cbd5e1);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+.pg-mini-btn:hover { background: rgba(255,255,255,0.14); }
+.pg-mini-del:hover { color: #fca5a5; border-color: rgba(239,68,68,0.45); }
 .pg-cmd-row {
     display: flex;
     flex-wrap: wrap;

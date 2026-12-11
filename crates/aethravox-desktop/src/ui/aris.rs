@@ -1,11 +1,12 @@
-use aethravox_core::{ArisChatDto, ArisMessageDto, ArisMode};
+use aethravox_core::{ArisChatDto, ArisMessageDto, ArisMode, PlaygroundFileDto};
 use egui::{Rounding, Stroke};
 
 use crate::api::{
     spawn_aris_chats, spawn_aris_create_chat, spawn_aris_credits, spawn_aris_delete_chat,
     spawn_aris_messages, spawn_aris_pin_chat, spawn_aris_send,
 };
-use crate::app::AethravoxApp;
+use crate::app::{AethravoxApp, Route};
+use crate::pg_workspace::{sanitize_rel_path, PlaygroundMode};
 use crate::theme::{
     contrast_fg, draw_nav_icon, paint_ambient_glow, secondary_button, segmented_tab, NavIcon,
     Palette,
@@ -734,6 +735,7 @@ fn show_aris_pane(
                     // Messages ScrollArea occupying exact remaining height
                     let copied_key = app.aris_copied_key.clone();
                     let mut copy_action: Option<(String, String)> = None;
+                    let mut playground_action: Option<(usize, Vec<(String, String)>)> = None;
                     let scroll_h = ui.available_height().max(80.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(width, scroll_h),
@@ -847,6 +849,8 @@ fn show_aris_pane(
 
                                                 let mut prepared: Vec<PreparedSeg> =
                                                     Vec::with_capacity(raw_segments.len());
+                                                let mut msg_code_blocks: Vec<(String, String)> =
+                                                    Vec::new();
                                                 let mut max_seg_w = 0.0_f32;
                                                 for seg in raw_segments {
                                                     match seg {
@@ -879,6 +883,7 @@ fn show_aris_pane(
                                                             max_seg_w = max_seg_w
                                                                 .max(cg.size().x + 26.0)
                                                                 .max(260.0);
+                                                            msg_code_blocks.push((lang.clone(), code.clone()));
                                                             prepared.push(PreparedSeg::Code {
                                                                 lang,
                                                                 code,
@@ -1074,11 +1079,18 @@ fn show_aris_pane(
                                                                                                             .strong()
                                                                                                             .color(p.text_muted),
                                                                                                     );
+                                                                                                    let block_pos = msg_code_blocks
+                                                                                                        .iter()
+                                                                                                        .position(|(bl, bc)| bl == &lang && bc == &code)
+                                                                                                        .unwrap_or(0);
                                                                                                     ui.with_layout(
                                                                                                         egui::Layout::right_to_left(egui::Align::Center),
                                                                                                         |ui| {
                                                                                                             if aris_copy_button(ui, p, is_copied).clicked() {
                                                                                                                 copy_action = Some((code_key, code.clone()));
+                                                                                                            }
+                                                                                                            if aris_playground_button(ui, p).clicked() {
+                                                                                                                playground_action = Some((block_pos, msg_code_blocks.clone()));
                                                                                                             }
                                                                                                         },
                                                                                                     );
@@ -1169,6 +1181,9 @@ fn show_aris_pane(
                             }
                             .into(),
                         );
+                    }
+                    if let Some((clicked_idx, blocks)) = playground_action {
+                        send_aris_blocks_to_playground(app, &ctx, clicked_idx, &blocks);
                     }
                 },
             );
@@ -1264,4 +1279,213 @@ fn aris_copy_button(ui: &mut egui::Ui, p: &Palette, is_copied: bool) -> egui::Re
         .stroke(Stroke::new(1.0_f32, btn_stroke))
         .rounding(Rounding::same(6.0)),
     )
+}
+
+fn aris_playground_button(ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new("🧪 A Playground")
+                .size(11.0)
+                .strong()
+                .color(p.accent_secondary),
+        )
+        .fill(p.accent_primary.gamma_multiply(0.14))
+        .stroke(Stroke::new(1.0_f32, p.accent_primary.gamma_multiply(0.45)))
+        .rounding(Rounding::same(6.0)),
+    )
+    .on_hover_text("Llevar código directo a Playground")
+}
+
+fn is_web_lang(lang: &str) -> bool {
+    matches!(
+        lang,
+        "html" | "htm" | "css" | "scss" | "js" | "javascript" | "mjs" | "svg"
+    )
+}
+
+fn is_rust_lang(lang: &str) -> bool {
+    matches!(lang, "rust" | "rs" | "toml" | "cargo")
+}
+
+fn infer_path_for_block(
+    code: &str,
+    lang: &str,
+    idx_1: usize,
+    used: &mut Vec<String>,
+) -> String {
+    for raw in code.lines().take(3) {
+        let t = raw.trim();
+        let rest = t
+            .strip_prefix("//")
+            .or_else(|| t.strip_prefix('#'))
+            .or_else(|| t.strip_prefix("/*"))
+            .or_else(|| t.strip_prefix("<!--"));
+        if let Some(mut cand) = rest {
+            cand = cand.trim();
+            cand = cand.strip_suffix("*/").unwrap_or(cand).trim();
+            cand = cand.strip_suffix("-->").unwrap_or(cand).trim();
+            for prefix in ["file:", "archivo:", "path:"] {
+                if cand.to_lowercase().starts_with(prefix) {
+                    cand = cand[prefix.len()..].trim();
+                }
+            }
+            if !cand.contains(' ') && cand.contains('.') {
+                if let Some(clean) = sanitize_rel_path(cand) {
+                    if !used.iter().any(|u| u == &clean) {
+                        used.push(clean.clone());
+                        return clean;
+                    }
+                }
+            }
+        }
+    }
+
+    let base = match lang {
+        "toml" | "cargo" => {
+            if used.iter().any(|u| u == "Cargo.toml") {
+                format!("config_{idx_1}.toml")
+            } else {
+                "Cargo.toml".to_string()
+            }
+        }
+        "rust" | "rs" => {
+            if used.iter().any(|u| u == "src/main.rs") {
+                format!("src/mod_{idx_1}.rs")
+            } else {
+                "src/main.rs".to_string()
+            }
+        }
+        "html" | "htm" => "index.html".to_string(),
+        "css" | "scss" => "styles.css".to_string(),
+        "js" | "javascript" | "mjs" => "app.js".to_string(),
+        "ts" | "typescript" => "main.ts".to_string(),
+        "py" | "python" => "main.py".to_string(),
+        "json" => "data.json".to_string(),
+        "sh" | "bash" => "run.sh".to_string(),
+        "sql" => "schema.sql".to_string(),
+        "md" | "markdown" => "README.md".to_string(),
+        other
+            if !other.is_empty()
+                && other != "código"
+                && other != "codigo"
+                && other
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+        {
+            format!("archivo_{idx_1}.{other}")
+        }
+        _ => format!("archivo_{idx_1}.txt"),
+    };
+
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while used.iter().any(|u| u == &candidate) {
+        if let Some(dot) = base.rfind('.') {
+            candidate = format!("{}_{}{}", &base[..dot], suffix, &base[dot..]);
+        } else {
+            candidate = format!("{}_{}", base, suffix);
+        }
+        suffix += 1;
+    }
+    used.push(candidate.clone());
+    candidate
+}
+
+fn send_aris_blocks_to_playground(
+    app: &mut AethravoxApp,
+    ctx: &egui::Context,
+    clicked_idx: usize,
+    blocks: &[(String, String)],
+) {
+    if blocks.is_empty() {
+        return;
+    }
+    let items: Vec<(String, String)> = blocks
+        .iter()
+        .map(|(l, c)| (l.trim().to_lowercase(), c.clone()))
+        .collect();
+    let clicked_pos = clicked_idx.min(items.len().saturating_sub(1));
+    let (clicked_lang, clicked_code) = &items[clicked_pos];
+
+    let all_web = items.iter().all(|(l, _)| is_web_lang(l));
+    let has_rust = items.iter().any(|(l, _)| is_rust_lang(l));
+
+    app.pg_stream_stage = 0;
+    app.pg_stream_cursor = 0;
+    app.pg_rename_open = false;
+    app.pg_error = None;
+    app.pg_note = "🧪 Código enviado directo desde Aris Chat".to_string();
+
+    if is_web_lang(clicked_lang) && (all_web || !has_rust) {
+        app.pg_mode = PlaygroundMode::WebLive;
+        let mut html = String::new();
+        let mut css = String::new();
+        let mut js = String::new();
+        for (l, c) in &items {
+            match l.as_str() {
+                "html" | "htm" | "svg" => html = c.clone(),
+                "css" | "scss" => css = c.clone(),
+                "js" | "javascript" | "mjs" => js = c.clone(),
+                _ => {}
+            }
+        }
+        match clicked_lang.as_str() {
+            "html" | "htm" | "svg" => {
+                html = clicked_code.clone();
+                app.pg_tab = 0;
+            }
+            "css" | "scss" => {
+                css = clicked_code.clone();
+                app.pg_tab = 1;
+            }
+            _ => {
+                js = clicked_code.clone();
+                app.pg_tab = 2;
+            }
+        }
+        app.pg_html = html;
+        app.pg_css = css;
+        app.pg_js = js;
+    } else {
+        let mut used = Vec::new();
+        let mut files = Vec::with_capacity(items.len() + 1);
+        let mut active_path = String::new();
+        for (idx, (l, c)) in items.iter().enumerate() {
+            let path = infer_path_for_block(c, l, idx + 1, &mut used);
+            if idx == clicked_pos {
+                active_path = path.clone();
+            }
+            files.push(PlaygroundFileDto {
+                path,
+                content: c.clone(),
+            });
+        }
+        let rust_detected = has_rust
+            || files
+                .iter()
+                .any(|f| f.path.ends_with(".rs") || f.path == "Cargo.toml");
+        if rust_detected && !files.iter().any(|f| f.path == "Cargo.toml") {
+            files.insert(
+                0,
+                PlaygroundFileDto {
+                    path: "Cargo.toml".into(),
+                    content: "[package]\nname = \"aethravox_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n".into(),
+                },
+            );
+        }
+        let active_idx = files
+            .iter()
+            .position(|f| f.path == active_path)
+            .unwrap_or(0);
+        app.pg_mode = if rust_detected {
+            PlaygroundMode::RustProject
+        } else {
+            PlaygroundMode::MultiFile
+        };
+        app.pg_files = files;
+        app.pg_active_file = active_idx;
+    }
+
+    app.navigate_to(ctx, Route::Playground);
+    app.status_banner = Some("Código enviado directo a Playground.".into());
 }

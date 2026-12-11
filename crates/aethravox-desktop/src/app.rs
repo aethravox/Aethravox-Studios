@@ -249,6 +249,8 @@ pub struct AethravoxApp {
     pub pg_files: Vec<PlaygroundFileDto>,
     pub pg_active_file: usize,
     pub pg_new_file_name: String,
+    pub pg_rename_open: bool,
+    pub pg_rename_buf: String,
     pub pg_workspace_dir: String,
     pub pg_folder_granted: bool,
     pub pg_auto_save_folder: bool,
@@ -267,6 +269,8 @@ pub struct AethravoxApp {
     pub pg_stream_cursor: usize,
     pub pg_stream_files: Vec<PlaygroundFileDto>,
     pub pg_stream_file_idx: usize,
+    pub pg_stream_follow_tab: bool,
+    pub pg_stream_user_edited: Vec<String>,
 
     // aexOS state
     pub aexos_profiles: Vec<AexosProfileDto>,
@@ -283,6 +287,10 @@ pub struct AethravoxApp {
     pub transmit_room: String,
 
     // Admin state
+    pub admin_unlock_expires: Option<f64>,
+    pub admin_unlock_password: String,
+    pub admin_unlock_busy: bool,
+    pub admin_unlock_error: Option<String>,
     pub admin_overview: Option<AdminOverviewDto>,
     pub admin_tab: usize,
     pub admin_ban_target: Option<(i64, String)>,
@@ -677,6 +685,8 @@ impl AethravoxApp {
             pg_files: default_rust_files(),
             pg_active_file: 1,
             pg_new_file_name: "src/nuevo.rs".into(),
+            pg_rename_open: false,
+            pg_rename_buf: String::new(),
             pg_workspace_dir: default_workspace_dir(),
             pg_folder_granted: false,
             pg_auto_save_folder: true,
@@ -695,6 +705,8 @@ impl AethravoxApp {
             pg_stream_cursor: 0,
             pg_stream_files: Vec::new(),
             pg_stream_file_idx: 0,
+            pg_stream_follow_tab: true,
+            pg_stream_user_edited: Vec::new(),
             aexos_profiles: demo_aexos_profiles("Aethravox"),
             aexos_active_user_id: 1,
             aexos_link_open: false,
@@ -705,6 +717,10 @@ impl AethravoxApp {
             aexos_error: None,
             aexos_new_file_name: String::new(),
             transmit_room: "estudio-01".to_string(),
+            admin_unlock_expires: None,
+            admin_unlock_password: String::new(),
+            admin_unlock_busy: false,
+            admin_unlock_error: None,
             admin_overview: None,
             admin_tab: 0,
             admin_ban_target: None,
@@ -1104,21 +1120,26 @@ impl AethravoxApp {
                 );
             }
             Route::Admin if has_tok => {
-                spawn_admin_overview(
-                    &self.rt,
-                    self.tx.clone(),
-                    ctx.clone(),
-                    self.server_url.clone(),
-                    self.token.clone(),
-                );
-                if self.admin_roles.is_none() {
-                    spawn_admin_roles(
+                let now_s = ctx.input(|i| i.time);
+                if self.is_admin_unlocked(now_s) {
+                    spawn_admin_overview(
                         &self.rt,
                         self.tx.clone(),
                         ctx.clone(),
                         self.server_url.clone(),
                         self.token.clone(),
                     );
+                    if self.admin_roles.is_none() {
+                        spawn_admin_roles(
+                            &self.rt,
+                            self.tx.clone(),
+                            ctx.clone(),
+                            self.server_url.clone(),
+                            self.token.clone(),
+                        );
+                    }
+                } else {
+                    self.admin_unlock_error = None;
                 }
             }
             _ => {}
@@ -1176,6 +1197,10 @@ impl AethravoxApp {
         self.navigate_to(ctx, target);
     }
 
+    pub fn is_admin_unlocked(&self, now_s: f64) -> bool {
+        self.admin_unlock_expires.is_some_and(|exp| now_s < exp)
+    }
+
     pub fn logout(&mut self) {
         if !self.offline_mode && self.token.is_some() {
             spawn_logout(&self.rt, self.server_url.clone(), self.token.clone());
@@ -1185,6 +1210,11 @@ impl AethravoxApp {
         crate::wasm_embed::close_overlay();
         self.realtime_started = false;
         self.incoming_call = None;
+        self.admin_unlock_expires = None;
+        self.admin_unlock_password.clear();
+        self.admin_unlock_error = None;
+        self.admin_unlock_busy = false;
+        self.admin_overview = None;
         self.doc_preview_modal = None;
         self.token = None;
         self.hub = None;
@@ -2069,6 +2099,8 @@ impl AethravoxApp {
                 ApiEvent::PlaygroundGenOk(res) => {
                     self.pg_busy = false;
                     self.pg_error = None;
+                    self.pg_stream_follow_tab = true;
+                    self.pg_stream_user_edited.clear();
                     if self.pg_mode == PlaygroundMode::WebLive && (res.files.is_empty() || !res.html.trim().is_empty()) {
                         self.pg_html.clear();
                         self.pg_css.clear();
@@ -2086,18 +2118,25 @@ impl AethravoxApp {
                         } else {
                             res.files
                         };
-                        self.pg_files = target_files
-                            .iter()
-                            .map(|f| PlaygroundFileDto {
-                                path: f.path.clone(),
-                                content: String::new(),
-                            })
-                            .collect();
+                        for tf in &target_files {
+                            if let Some(ex) = self.pg_files.iter_mut().find(|x| x.path == tf.path) {
+                                ex.content.clear();
+                            } else {
+                                self.pg_files.push(PlaygroundFileDto {
+                                    path: tf.path.clone(),
+                                    content: String::new(),
+                                });
+                            }
+                        }
                         self.pg_stream_files = target_files;
                         self.pg_stream_file_idx = 0;
                         self.pg_stream_cursor = 0;
                         self.pg_stream_stage = 10;
-                        self.pg_active_file = 0;
+                        if !self.pg_stream_files.is_empty() {
+                            if let Some(pos) = self.pg_files.iter().position(|f| f.path == self.pg_stream_files[0].path) {
+                                self.pg_active_file = pos;
+                            }
+                        }
                         self.pg_html = res.html;
                         self.pg_css = res.css;
                         self.pg_js = res.js;
@@ -2136,6 +2175,40 @@ impl AethravoxApp {
                 }
 
                 // Admin
+                ApiEvent::AdminUnlocked(ttl_secs) => {
+                    self.admin_unlock_busy = false;
+                    self.admin_unlock_error = None;
+                    self.admin_unlock_password.clear();
+                    let now_s = ctx.input(|i| i.time);
+                    self.admin_unlock_expires = Some(now_s + (ttl_secs.max(60) as f64));
+                    if !self.offline_mode && self.token.is_some() {
+                        spawn_admin_overview(
+                            &self.rt,
+                            self.tx.clone(),
+                            ctx.clone(),
+                            self.server_url.clone(),
+                            self.token.clone(),
+                        );
+                        if self.admin_roles.is_none() {
+                            spawn_admin_roles(
+                                &self.rt,
+                                self.tx.clone(),
+                                ctx.clone(),
+                                self.server_url.clone(),
+                                self.token.clone(),
+                            );
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                ApiEvent::AdminUnlockErr(e) => {
+                    self.admin_unlock_busy = false;
+                    self.admin_unlock_error = Some(e);
+                }
+                ApiEvent::AdminLocked => {
+                    self.admin_unlock_expires = None;
+                    self.admin_overview = None;
+                }
                 ApiEvent::AdminOverviewLoaded(ov) => {
                     self.admin_error = None;
                     self.admin_overview = Some(ov);
@@ -2303,6 +2376,10 @@ impl AethravoxApp {
                     }
                 }
                 ApiEvent::AdminErr(e) => {
+                    if e.to_ascii_lowercase().contains("panel admin bloqueado") {
+                        self.admin_unlock_expires = None;
+                        self.admin_unlock_error = Some(e.clone());
+                    }
                     self.admin_error = Some(e);
                 }
 

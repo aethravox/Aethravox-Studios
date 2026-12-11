@@ -6,7 +6,7 @@ use aethravox_core::{
     AdminAddApiKeyRequest, AdminApiKeyDto, AdminApiProviderDto, AdminApisConfigDto,
     AdminApisPayload, AdminCreateDownloadRequest, AdminCreateUserRequest, AdminCreateWebRequest,
     AdminDownloadRowDto, AdminKeyCapRequest, AdminReorderProviderRequest, AdminRotationLogDto,
-    AdminSaveProviderRequest, AdminTestApiKeyResult, AdminTitlesPayload, AdminToggleRequest,
+    AdminSaveProviderRequest, AdminTestApiKeyResult, AdminTitlesPayload, AdminToggleRequest, AdminUnlockRequest, AdminUnlockResponse,
     AdminUpdateDocRequest, AdminUploadDocRequest, AdminUserDto, AdminWebDto, AdminWebHtmlRequest,
     AdminWebPermDto, AdminWebTagRequest, AexosLinkRequest,
     AexosProfileDto, AexosSavePrefsRequest, AexosSwitchRequest, ApiError, ArisChatDto,
@@ -32,8 +32,9 @@ use aethravox_core::{
     VideoDto, VideoReactRequest, WebAppDto, ZLibCreateTokenRequest, ZLibCreateTokenResponse, ZLibPackageDetailDto, ZLibPackageDto, ZLibPublishRequest,
 };
 use axum::{
-    extract::{ws::WebSocketUpgrade, Path, Query, State},
+    extract::{ws::WebSocketUpgrade, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -62,7 +63,7 @@ use crate::{
 
 const HIDDEN_SLUGS: &[&str] = &["hub", "login", "dashboard", "correo"];
 
-pub fn router() -> Router<AppState> {
+pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         // Auth & Hub
         .route("/api/v1/auth/login", post(login))
@@ -231,6 +232,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/aexos/switch", post(aexos_switch))
         .route("/api/v1/aexos/prefs", post(aexos_save_prefs))
         .route("/api/v1/aexos/profiles/:id", delete(aexos_delete_profile))
+        // Admin Unlock / Lock
+        .route("/api/v1/admin/unlock", post(admin_unlock))
+        .route("/api/v1/admin/lock", post(admin_lock))
+        .merge(
+            Router::new()
         // Admin
         .route("/api/v1/admin/overview", get(admin_overview))
         .route("/api/v1/admin/users/:id/role", post(admin_set_role))
@@ -323,6 +329,8 @@ pub fn router() -> Router<AppState> {
             post(admin_downloads_create),
         )
         .route("/api/v1/admin/downloads/:id", delete(admin_downloads_delete))
+                .layer(middleware::from_fn_with_state(state.clone(), require_v1_admin_unlock)),
+        )
         // ZLibs (Zen Registry)
         .route("/api/v1/zlibs/packages", get(zlibs_packages))
         .route("/api/v1/zlibs/packages/:name", get(zlibs_package_detail))
@@ -2715,6 +2723,112 @@ async fn aexos_delete_profile(
         Ok(_) => Json(build_aexos_profile_dtos(&state, &user).await).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, e.to_string()),
     }
+}
+
+fn bearer_admin_unlock_key(headers: &HeaderMap, user_id: i64) -> String {
+    use sha2::{Digest, Sha256};
+    let tok = extract_bearer_token(headers).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(tok.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("v1:{}:{}", user_id, digest)
+}
+
+async fn require_v1_admin_unlock(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let user = match require_bearer_user(&state, req.headers()).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !state.db.user_has_perm(&user, "admin.access").await {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            "No tienes acceso al panel de administración.",
+        );
+    }
+    let key = bearer_admin_unlock_key(req.headers(), user.id);
+    let ttl_secs = state.cfg.admin_unlock_ttl_minutes * 60;
+    let now_epoch = chrono::Utc::now().timestamp();
+    let valid = {
+        let mut unlocks = state.admin_unlocks.lock().await;
+        unlocks.retain(|_, v| v.expires_at > now_epoch);
+        if let Some(entry) = unlocks.get_mut(&key) {
+            if entry.user_id == user.id && entry.expires_at > now_epoch {
+                entry.expires_at = now_epoch + ttl_secs;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if valid {
+        next.run(req).await
+    } else {
+        json_err(
+            StatusCode::LOCKED,
+            "Panel admin bloqueado. Confirma tu contraseña para desbloquearlo.",
+        )
+    }
+}
+
+async fn admin_unlock(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AdminUnlockRequest>,
+) -> Response {
+    let actor = match require_bearer_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !state.db.user_has_perm(&actor, "admin.access").await {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            "No tienes acceso al panel de administración.",
+        );
+    }
+    if req.password.is_empty() || !verify_password(&req.password, &actor.password_hash) {
+        let _ = state
+            .db
+            .audit(Some(actor.id), "admin_unlock_failed", None, None)
+            .await;
+        return json_err(StatusCode::UNAUTHORIZED, "Contraseña incorrecta.");
+    }
+    let ttl_secs = (state.cfg.admin_unlock_ttl_minutes * 60).max(60);
+    let now_epoch = chrono::Utc::now().timestamp();
+    let key = bearer_admin_unlock_key(&headers, actor.id);
+    {
+        let mut unlocks = state.admin_unlocks.lock().await;
+        unlocks.retain(|_, v| v.expires_at > now_epoch);
+        unlocks.insert(
+            key,
+            crate::AdminUnlock {
+                user_id: actor.id,
+                expires_at: now_epoch + ttl_secs,
+            },
+        );
+    }
+    let _ = state
+        .db
+        .audit(Some(actor.id), "admin_unlock_ok", None, None)
+        .await;
+    Json(AdminUnlockResponse {
+        ttl_seconds: ttl_secs,
+    })
+    .into_response()
+}
+
+async fn admin_lock(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Ok(actor) = require_bearer_user(&state, &headers).await {
+        let key = bearer_admin_unlock_key(&headers, actor.id);
+        let mut unlocks = state.admin_unlocks.lock().await;
+        unlocks.remove(&key);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 // ===================== Admin =====================

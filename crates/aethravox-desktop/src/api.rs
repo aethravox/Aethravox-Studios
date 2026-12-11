@@ -159,6 +159,9 @@ pub enum ApiEvent {
     AexosErr(String),
 
     // Admin
+    AdminUnlocked(i64),
+    AdminUnlockErr(String),
+    AdminLocked,
     AdminOverviewLoaded(AdminOverviewDto),
     AdminIpBansLoaded(AdminIpBansPayload),
     AdminConfigLoaded(SystemConfigDto),
@@ -1855,6 +1858,57 @@ pub fn spawn_aexos_delete(
 }
 
 // ===================== Admin =====================
+
+pub fn spawn_admin_unlock(
+    rt: &AsyncRt,
+    tx: tokio::sync::mpsc::UnboundedSender<ApiEvent>,
+    ctx: egui::Context,
+    base_url: String,
+    token: Option<String>,
+    password: String,
+) {
+    rt.spawn(async move {
+        let req = AdminUnlockRequest { password };
+        match post_json::<AdminUnlockRequest, AdminUnlockResponse>(
+            &base_url,
+            "/api/v1/admin/unlock",
+            &token,
+            &req,
+        )
+        .await
+        {
+            Ok(res) => {
+                let _ = tx.send(ApiEvent::AdminUnlocked(res.ttl_seconds));
+            }
+            Err(e) => {
+                let _ = tx.send(ApiEvent::AdminUnlockErr(e));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_admin_lock(
+    rt: &AsyncRt,
+    tx: tokio::sync::mpsc::UnboundedSender<ApiEvent>,
+    ctx: egui::Context,
+    base_url: String,
+    token: Option<String>,
+) {
+    rt.spawn(async move {
+        let client = reqwest::Client::new();
+        let url = format!("{}/api/v1/admin/lock", base_url.trim_end_matches('/'));
+        let mut req = client.post(&url);
+        if let Some(tok) = token {
+            if !tok.is_empty() {
+                req = req.bearer_auth(tok);
+            }
+        }
+        let _ = req.send().await;
+        let _ = tx.send(ApiEvent::AdminLocked);
+        ctx.request_repaint();
+    });
+}
 
 pub fn spawn_admin_overview(
     rt: &AsyncRt,

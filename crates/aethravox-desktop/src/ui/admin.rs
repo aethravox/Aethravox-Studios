@@ -15,22 +15,87 @@ use crate::api::{
     spawn_admin_doc_regenerate, spawn_admin_doc_update, spawn_admin_doc_upload_bytes,
     spawn_admin_doc_upload_path, spawn_admin_docs_list, spawn_admin_download_create_bytes,
     spawn_admin_download_create_path, spawn_admin_download_delete, spawn_admin_downloads_list,
-    spawn_admin_ip_bans, spawn_admin_overview, spawn_admin_reorder_api_provider,
+    spawn_admin_ip_bans, spawn_admin_lock, spawn_admin_overview, spawn_admin_reorder_api_provider,
     spawn_admin_reset_api_cooldowns, spawn_admin_revoke_ip_ban, spawn_admin_revoke_title,
     spawn_admin_roles, spawn_admin_save_apis_config, spawn_admin_set_role,
     spawn_admin_set_role_perms, spawn_admin_set_role_web_perms, spawn_admin_set_web_tag,
     spawn_admin_simple_action, spawn_admin_suspend_user, spawn_admin_test_api_key,
     spawn_admin_titles, spawn_admin_toggle_api_key, spawn_admin_toggle_api_provider,
     spawn_admin_update_api_key_cap, spawn_admin_update_api_provider, spawn_admin_update_role,
-    spawn_admin_update_title, spawn_admin_update_web_html, spawn_admin_user_ips,
+    spawn_admin_unlock, spawn_admin_update_title, spawn_admin_update_web_html, spawn_admin_user_ips,
 };
 use crate::app::AethravoxApp;
 use crate::theme::{
-    badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, Palette,
+    badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, secondary_button, Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
+    let now_s = ctx.input(|i| i.time);
+    if !app.is_admin_unlocked(now_s) {
+        let mut submit_unlock = false;
+        card_frame(p).show(ui, |ui| {
+            ui.set_max_width(460.0);
+            ui.heading("🔐 Desbloquear Panel Admin");
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(
+                    "Por seguridad, confirma la contraseña de tu cuenta para acceder al Panel de Administración.",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(10.0);
+            ui.label("Contraseña de tu cuenta");
+            let enter = ui
+                .add(
+                    egui::TextEdit::singleline(&mut app.admin_unlock_password)
+                        .password(true)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Introduce tu contraseña…"),
+                )
+                .lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if let Some(err) = &app.admin_unlock_error {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(err).small().color(p.danger));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let lbl = if app.admin_unlock_busy {
+                    "Verificando…"
+                } else {
+                    "🔓 Desbloquear panel"
+                };
+                if (primary_button(ui, p, lbl).clicked() || enter) && !app.admin_unlock_busy {
+                    submit_unlock = true;
+                }
+                if secondary_button(ui, p, "Volver al Hub").clicked() {
+                    app.navigate_to(&ctx, crate::app::Route::Hub);
+                }
+            });
+        });
+        if submit_unlock {
+            if app.admin_unlock_password.is_empty() {
+                app.admin_unlock_error = Some("Introduce tu contraseña.".into());
+            } else if app.offline_mode || app.token.is_none() {
+                app.admin_unlock_expires = Some(now_s + 900.0);
+                app.admin_unlock_password.clear();
+                app.admin_unlock_error = None;
+            } else {
+                app.admin_unlock_busy = true;
+                app.admin_unlock_error = None;
+                spawn_admin_unlock(
+                    &app.rt,
+                    app.tx.clone(),
+                    ctx.clone(),
+                    app.server_url.clone(),
+                    app.token.clone(),
+                    app.admin_unlock_password.clone(),
+                );
+            }
+        }
+        return;
+    }
     let mut refresh = false;
     let mut fetch_ip_bans = false;
     let mut fetch_config = false;
@@ -126,6 +191,20 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     ui.horizontal(|ui| {
         ui.heading("🛡 Panel de Administración");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("🔒 Bloquear").clicked() {
+                app.admin_unlock_expires = None;
+                app.admin_overview = None;
+                app.admin_unlock_password.clear();
+                if !app.offline_mode && app.token.is_some() {
+                    spawn_admin_lock(
+                        &app.rt,
+                        app.tx.clone(),
+                        ctx.clone(),
+                        app.server_url.clone(),
+                        app.token.clone(),
+                    );
+                }
+            }
             if ui.button("↻ Actualizar").clicked() {
                 refresh = true;
             }
