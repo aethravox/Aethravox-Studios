@@ -97,10 +97,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Desktop icons (top left grid)
     ui.allocate_new_ui(
-        Rect::from_min_size(
+        egui::UiBuilder::new().max_rect(Rect::from_min_size(
             area.min + Vec2::new(20.0, 20.0),
             Vec2::new((area.width() - 40.0).max(120.0), 100.0),
-        ),
+        )),
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(14.0, 14.0);
@@ -393,7 +393,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     painter.rect_filled(taskbar_resp.rect, Rounding::ZERO, p.bg_base);
     painter.line_segment([taskbar_resp.rect.min, Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y)], Stroke::new(1.0, p.border_subtle));
 
-    ui.allocate_new_ui(taskbar_rect, |ui| {
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(taskbar_rect), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
             ui.add_space(10.0);
@@ -497,7 +497,10 @@ fn show_lock_screen(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette, w: f
     let resp = ui.allocate_space(Vec2::new(w, h));
     ui.painter_at(resp.1).rect_filled(resp.1, Rounding::ZERO, Color32::from_rgb(8, 6, 15));
 
-    ui.allocate_new_ui(Rect::from_center_size(resp.1.center(), Vec2::new(360.0, 320.0)), |ui| {
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_center_size(resp.1.center(), Vec2::new(360.0, 320.0))),
+        |ui| {
         card_frame(p).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(10.0);
