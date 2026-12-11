@@ -31,34 +31,9 @@ pub enum AexOsAppType {
 }
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
-    let ctx = ui.ctx().clone();
     let avail = ui.available_size();
     let screen_w = avail.x.max(300.0);
     let screen_h = avail.y.max(250.0);
-
-    // Initialize aexOS session state if needed
-    if app.aexos_windows.is_empty() && app.aexos_unlocked {
-        // Spawn default welcome window
-        app.aexos_next_pid += 1;
-        app.aexos_windows.push(AexOsWindow {
-            id: app.aexos_next_pid,
-            title: "Terminal aexOS".to_string(),
-            icon: "💻".to_string(),
-            rect: Rect::from_min_size(Pos2::new(60.0, 60.0), Vec2::new(480.0, 320.0)),
-            minimized: false,
-            maximized: false,
-            app_type: AexOsAppType::Terminal,
-            z_order: 1,
-            crashed: false,
-            terminal_input: String::new(),
-            terminal_lines: vec![
-                "aexOS v2.4 Kernel [x86_64-aethra-sandbox]".to_string(),
-                "Escribe 'help' para ver los comandos disponibles.".to_string(),
-            ],
-            notepad_text: String::new(),
-            explorer_path: "/root/documentos".to_string(),
-        });
-    }
 
     // 1. Lock Screen / Kernel Login if not unlocked
     if !app.aexos_unlocked {
@@ -74,13 +49,38 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     };
 
     let desktop_resp = ui.allocate_space(Vec2::new(screen_w, screen_h));
-    let painter = ui.painter_at(desktop_resp.1);
+    let area = desktop_resp.1;
+    let painter = ui.painter_at(area);
+
+    // Initialize aexOS session state if needed
+    if app.aexos_windows.is_empty() {
+        // Spawn default welcome window
+        app.aexos_next_pid += 1;
+        app.aexos_windows.push(AexOsWindow {
+            id: app.aexos_next_pid,
+            title: "Terminal aexOS".to_string(),
+            icon: "💻".to_string(),
+            rect: Rect::from_min_size(area.min + Vec2::new(60.0, 60.0), Vec2::new(480.0, 320.0)),
+            minimized: false,
+            maximized: false,
+            app_type: AexOsAppType::Terminal,
+            z_order: 1,
+            crashed: false,
+            terminal_input: String::new(),
+            terminal_lines: vec![
+                "aexOS v2.4 Kernel [x86_64-aethra-sandbox]".to_string(),
+                "Escribe 'help' para ver los comandos disponibles.".to_string(),
+            ],
+            notepad_text: String::new(),
+            explorer_path: "/root/documentos".to_string(),
+        });
+    }
 
     // Paint Wallpaper Background
-    painter.rect_filled(desktop_resp.1, Rounding::ZERO, wallpaper_color);
+    painter.rect_filled(area, Rounding::ZERO, wallpaper_color);
     // Draw subtle grid or branding watermark
     painter.text(
-        Pos2::new(screen_w - 180.0, screen_h - 45.0),
+        Pos2::new(area.max.x - 180.0, area.max.y - 45.0),
         egui::Align2::LEFT_TOP,
         "aexOS Kernel v2.4",
         egui::FontId::proportional(13.0),
@@ -97,7 +97,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Desktop icons (top left grid)
     ui.allocate_new_ui(
-        Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(screen_w - 40.0, 100.0)),
+        Rect::from_min_size(
+            area.min + Vec2::new(20.0, 20.0),
+            Vec2::new((area.width() - 40.0).max(120.0), 100.0),
+        ),
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(14.0, 14.0);
@@ -138,7 +141,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         }
 
         let win_rect = if win.maximized {
-            Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(screen_w, screen_h - 48.0))
+            Rect::from_min_size(area.min, Vec2::new(area.width(), (area.height() - 48.0).max(120.0)))
         } else {
             win.rect
         };
@@ -150,19 +153,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             p.border_subtle
         };
 
-        let mut win_builder = egui::Window::new(format!("{}  {}", win.icon, win.title))
-            .id(egui::Id::new(format!("aexos_win_{}", win.id)))
-            .current_pos(win_rect.min)
-            .default_size(win_rect.size())
-            .resizable(!win.maximized)
-            .collapsible(false)
-            .title_bar(true);
-
         // We use an egui Area / Frame to simulate sandboxed process window
         egui::Area::new(egui::Id::new(format!("area_win_{}", win.id)))
             .fixed_pos(win_rect.min)
             .show(ui.ctx(), |ui| {
-                let resp = egui::Frame::none()
+                egui::Frame::none()
                     .fill(p.bg_surface)
                     .stroke(Stroke::new(1.5, border_col))
                     .rounding(Rounding::same(12.0))
@@ -189,8 +184,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
                         // Window control buttons (Minimize, Maximize, Crash test, Close)
                         let btn_w = 26.0;
-                        let mut x_off = win_rect.width() - 10.0;
-                        let y_pos = title_resp.1.min.y + 4.0;
+                        let mut x_off = title_rect.max.x - 10.0;
+                        let y_pos = title_rect.min.y + 4.0;
 
                         // Close button (Red)
                         let close_rect = Rect::from_min_size(Pos2::new(x_off - btn_w, y_pos), Vec2::new(btn_w, 24.0));
@@ -224,7 +219,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.painter().text(crash_rect.center(), egui::Align2::CENTER_CENTER, "💥", egui::FontId::proportional(11.0), p.danger);
 
                         // Bring to front on click anywhere in window
-                        if title_resp.clicked() || ui.rect_contains_pointer(title_resp.1) {
+                        if title_resp.clicked() || ui.rect_contains_pointer(title_rect) {
                             focus_win_id = Some(win.id);
                         }
 
@@ -355,39 +350,20 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             w.crashed = true;
         }
     }
-    if let Some(app_type) = open_app {
-        app.aexos_next_pid += 1;
-        let pid = app.aexos_next_pid;
-        let (title, icon) = match app_type {
-            AexOsAppType::Terminal => ("Terminal aexOS", "💻"),
-            AexOsAppType::TaskManager => ("Monitor de Procesos", "📊"),
-            AexOsAppType::Explorer => ("Explorador de Archivos", "📁"),
-            AexOsAppType::Notepad => ("Bloc de Notas", "📝"),
-        };
-        app.aexos_windows.push(AexOsWindow {
-            id: pid,
-            title: title.to_string(),
-            icon: icon.to_string(),
-            rect: Rect::from_min_size(Pos2::new(100.0 + (pid as f32 * 20.0) % 150.0, 80.0 + (pid as f32 * 15.0) % 100.0), Vec2::new(480.0, 320.0)),
-            minimized: false,
-            maximized: false,
-            app_type,
-            z_order: pid,
-            crashed: false,
-            terminal_input: String::new(),
-            terminal_lines: vec![format!("Proceso PID {pid} iniciado correctamente en sandbox.")],
-            notepad_text: String::new(),
-            explorer_path: "/root/documentos".to_string(),
-        });
-    }
     if let Some((wid, cmd)) = term_command {
+        let total_wins = app.aexos_windows.len();
+        let display_name = app
+            .profile
+            .as_ref()
+            .map(|prof| prof.display_name.clone())
+            .unwrap_or_else(|| "Administrador".into());
         if let Some(w) = app.aexos_windows.iter_mut().find(|w| w.id == wid) {
             let clean = cmd.trim();
             w.terminal_lines.push(format!("aex:~# {clean}"));
             let response = match clean {
                 "help" => "Comandos: help, ps, clear, whoami, uname, date, crash, exit".to_string(),
-                "ps" => format!("PID 1: aexOS Kernel (Active)\nTotal procesos en sandbox: {}", app.aexos_windows.len()),
-                "whoami" => format!("Usuario actual: {} (Kernel Security Ring 3)", app.profile.as_ref().map(|p| p.display.clone()).unwrap_or_else(|| "Administrador".into())),
+                "ps" => format!("PID 1: aexOS Kernel (Active)\nTotal procesos en sandbox: {total_wins}"),
+                "whoami" => format!("Usuario actual: {display_name} (Kernel Security Ring 3)"),
                 "uname" => "aexOS Kernel 2.4.0-aethra-sandbox x86_64 GNU/Linux".to_string(),
                 "date" => "Jueves 11 Dic 2026 14:38:00 UTC".to_string(),
                 "crash" => {
@@ -412,7 +388,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     // 3. Taskbar / Dock at bottom of screen
-    let taskbar_rect = Rect::from_min_size(Pos2::new(0.0, screen_h - 44.0), Vec2::new(screen_w, 44.0));
+    let taskbar_rect = Rect::from_min_size(Pos2::new(area.min.x, area.max.y - 44.0), Vec2::new(area.width(), 44.0));
     let taskbar_resp = ui.allocate_rect(taskbar_rect, egui::Sense::hover());
     painter.rect_filled(taskbar_resp.rect, Rounding::ZERO, p.bg_base);
     painter.line_segment([taskbar_resp.rect.min, Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y)], Stroke::new(1.0, p.border_subtle));
@@ -454,7 +430,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Start Menu popover if open
     if app.aexos_start_menu {
-        let menu_rect = Rect::from_min_size(Pos2::new(10.0, screen_h - 220.0), Vec2::new(240.0, 170.0));
+        let menu_rect = Rect::from_min_size(Pos2::new(area.min.x + 10.0, area.max.y - 220.0), Vec2::new(240.0, 170.0));
         egui::Area::new(egui::Id::new("aexos_start_menu_popover"))
             .fixed_pos(menu_rect.min)
             .show(ui.ctx(), |ui| {
@@ -485,6 +461,35 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                 });
             });
+    }
+
+    if let Some(app_type) = open_app {
+        app.aexos_next_pid += 1;
+        let pid = app.aexos_next_pid;
+        let (title, icon) = match app_type {
+            AexOsAppType::Terminal => ("Terminal aexOS", "💻"),
+            AexOsAppType::TaskManager => ("Monitor de Procesos", "📊"),
+            AexOsAppType::Explorer => ("Explorador de Archivos", "📁"),
+            AexOsAppType::Notepad => ("Bloc de Notas", "📝"),
+        };
+        app.aexos_windows.push(AexOsWindow {
+            id: pid,
+            title: title.to_string(),
+            icon: icon.to_string(),
+            rect: Rect::from_min_size(
+                area.min + Vec2::new(100.0 + (pid as f32 * 20.0) % 150.0, 80.0 + (pid as f32 * 15.0) % 100.0),
+                Vec2::new(480.0, 320.0),
+            ),
+            minimized: false,
+            maximized: false,
+            app_type,
+            z_order: pid,
+            crashed: false,
+            terminal_input: String::new(),
+            terminal_lines: vec![format!("Proceso PID {pid} iniciado correctamente en sandbox.")],
+            notepad_text: String::new(),
+            explorer_path: "/root/documentos".to_string(),
+        });
     }
 }
 
