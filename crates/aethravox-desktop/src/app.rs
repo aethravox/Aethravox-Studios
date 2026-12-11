@@ -484,6 +484,11 @@ impl AethravoxApp {
         rx: mpsc::UnboundedReceiver<ApiEvent>,
         rt: AsyncRt,
     ) -> Self {
+            aexos_unlocked: false,
+            aexos_wallpaper: "nebula".to_string(),
+            aexos_start_menu: false,
+            aexos_next_pid: 1,
+            aexos_windows: Vec::new(),
         Self::new_with_profile(cc, tx, rx, rt, DeviceProfile::Auto)
     }
 

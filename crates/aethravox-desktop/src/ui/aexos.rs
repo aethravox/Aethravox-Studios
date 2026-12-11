@@ -1,7 +1,7 @@
 use crate::app::AethravoxApp;
 use crate::theme::{
-    badge_pill, card_frame, danger_button, elevated_frame, primary_button, secondary_button,
-    segmented_tab, Palette,
+    card_frame, danger_button, elevated_frame, primary_button, secondary_button,
+    Palette,
 };
 use egui::{Color32, Pos2, Rect, Rounding, Stroke, Vec2};
 
@@ -96,7 +96,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut term_command: Option<(usize, String)> = None;
 
     // Desktop icons (top left grid)
-    ui.allocate_ui_at_rect(
+    ui.allocate_new_ui(
         Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(screen_w - 40.0, 100.0)),
         |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -172,14 +172,15 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.set_max_size(win_rect.size());
 
                         // Window Titlebar
-                        let title_resp = ui.allocate_space(Vec2::new(win_rect.width(), 34.0));
+                        let title_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(win_rect.width(), 34.0));
+                        let title_resp = ui.allocate_rect(title_rect, egui::Sense::click());
                         ui.painter().rect_filled(
-                            title_resp.1,
+                            title_rect,
                             Rounding { nw: 12.0, ne: 12.0, sw: 0.0, se: 0.0 },
                             p.bg_base,
                         );
                         ui.painter().text(
-                            title_resp.1.min + Vec2::new(12.0, 8.0),
+                            title_rect.min + Vec2::new(12.0, 8.0),
                             egui::Align2::LEFT_TOP,
                             format!("{}  {}", win.icon, win.title),
                             egui::FontId::proportional(13.0),
@@ -223,7 +224,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.painter().text(crash_rect.center(), egui::Align2::CENTER_CENTER, "💥", egui::FontId::proportional(11.0), p.danger);
 
                         // Bring to front on click anywhere in window
-                        if title_resp.0.clicked() || ui.rect_contains_pointer(title_resp.1) {
+                        if title_resp.clicked() || ui.rect_contains_pointer(title_resp.1) {
                             focus_win_id = Some(win.id);
                         }
 
@@ -414,9 +415,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let taskbar_rect = Rect::from_min_size(Pos2::new(0.0, screen_h - 44.0), Vec2::new(screen_w, 44.0));
     let taskbar_resp = ui.allocate_rect(taskbar_rect, egui::Sense::hover());
     painter.rect_filled(taskbar_resp.rect, Rounding::ZERO, p.bg_base);
-    painter.line_segment([taskbar_resp.rect.min, taskbar_resp.rect.max.min_y(taskbar_resp.rect.min.y)], Stroke::new(1.0, p.border_subtle));
+    painter.line_segment([taskbar_resp.rect.min, Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y)], Stroke::new(1.0, p.border_subtle));
 
-    ui.allocate_ui_at_rect(taskbar_rect, |ui| {
+    ui.allocate_new_ui(taskbar_rect, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
             ui.add_space(10.0);
@@ -491,7 +492,7 @@ fn show_lock_screen(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette, w: f
     let resp = ui.allocate_space(Vec2::new(w, h));
     ui.painter_at(resp.1).rect_filled(resp.1, Rounding::ZERO, Color32::from_rgb(8, 6, 15));
 
-    ui.allocate_ui_at_rect(Rect::from_center_size(resp.1.center(), Vec2::new(360.0, 320.0)), |ui| {
+    ui.allocate_new_ui(Rect::from_center_size(resp.1.center(), Vec2::new(360.0, 320.0)), |ui| {
         card_frame(p).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(10.0);
@@ -500,7 +501,7 @@ fn show_lock_screen(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette, w: f
                 ui.label(egui::RichText::new("Sistema Operativo Virtual Seguro (Sandbox)").small().color(p.text_muted));
                 ui.add_space(20.0);
 
-                let display_name = app.profile.as_ref().map(|x| x.display.clone()).unwrap_or_else(|| "Administrador".into());
+                let display_name = app.profile.as_ref().map(|x| x.display_name.clone()).unwrap_or_else(|| "Administrador".into());
                 ui.label(egui::RichText::new(format!("Bienvenido, {display_name}")).strong().size(15.0));
                 ui.add_space(10.0);
 
