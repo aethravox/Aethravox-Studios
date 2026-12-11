@@ -74,6 +74,11 @@ pub struct NeonStroke {
 }
 
 pub struct AethravoxApp {
+    pub aexos_windows: Vec<crate::ui::aexos::AexOsWindow>,
+    pub aexos_next_pid: usize,
+    pub aexos_start_menu: bool,
+    pub aexos_wallpaper: String,
+    pub aexos_unlocked: bool,
     pub rt: AsyncRt,
     pub tx: mpsc::UnboundedSender<ApiEvent>,
     pub rx: mpsc::UnboundedReceiver<ApiEvent>,
