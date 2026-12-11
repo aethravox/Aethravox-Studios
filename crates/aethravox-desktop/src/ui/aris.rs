@@ -1183,7 +1183,7 @@ fn show_aris_pane(
                         );
                     }
                     if let Some((clicked_idx, blocks)) = playground_action {
-                        send_aris_blocks_to_playground(app, &ctx, clicked_idx, &blocks);
+                        send_aris_blocks_to_playground(app, ui.ctx(), clicked_idx, &blocks);
                     }
                 },
             );
