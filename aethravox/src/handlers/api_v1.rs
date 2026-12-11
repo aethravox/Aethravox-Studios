@@ -47,8 +47,8 @@ use crate::{
     handlers::aris::{
         compute_aris_credit_cost,
         core::{
-            build_core_system_prompt, fallback_playground_template, generate_single_completion,
-            parse_playground_output, process_aris_core_actions,
+            build_core_system_prompt, generate_single_completion, process_aris_core_actions,
+            run_playground_generation, PlaygroundGenPayload,
         },
         external::chat_with_failover,
         ollama::{chat_stream_ollama_opts, OllamaMessage, OllamaStreamItem},
@@ -1450,46 +1450,33 @@ async fn aris_playground_generate(
             "Tu rol no tiene permiso para usar Aris en Playground (aris.lane.playground).",
         );
     }
-    let prompt = req.prompt.trim();
-    if prompt.is_empty() {
+    if req.prompt.trim().is_empty() && req.compiler_errors.trim().is_empty() {
         return json_err(
             StatusCode::BAD_REQUEST,
             "Describe qué quieres construir en Playground.",
         );
     }
-    let (system_prompt, user_prompt) = crate::handlers::aris::core::build_playground_prompts(
-        prompt,
-        &req.current_html,
-        &req.current_css,
-        &req.current_js,
-    );
-
-    match generate_single_completion(&state, &system_prompt, &user_prompt, "playground").await {
-        Ok((raw, _model, _provider)) => {
-            let (html, css, js, note) = parse_playground_output(&raw, prompt);
-            Json(PlaygroundGenResult {
-                html,
-                css,
-                js,
-                note,
-                model: "Aris".into(),
-                provider: "Aris".into(),
-            })
-            .into_response()
-        }
-        Err(_) => {
-            let (html, css, js, note) = fallback_playground_template(prompt);
-            Json(PlaygroundGenResult {
-                html,
-                css,
-                js,
-                note,
-                model: "Aris".into(),
-                provider: "Aris".into(),
-            })
-            .into_response()
-        }
-    }
+    let payload = PlaygroundGenPayload {
+        prompt: req.prompt,
+        mode: req.mode,
+        current_html: req.current_html,
+        current_css: req.current_css,
+        current_js: req.current_js,
+        files: req.files,
+        compiler_errors: req.compiler_errors,
+    };
+    let out = run_playground_generation(&state, &payload).await;
+    Json(PlaygroundGenResult {
+        html: out.html,
+        css: out.css,
+        js: out.js,
+        files: out.files,
+        entry_file: out.entry_file,
+        note: out.note,
+        model: out.model,
+        provider: out.provider,
+    })
+    .into_response()
 }
 
 // ===================== Amigos =====================

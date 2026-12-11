@@ -137,6 +137,13 @@ class MainActivity : NativeActivity() {
     fun getSavedServerUrl(): String = AethraPushPrefs.getServerUrl(applicationContext)
 
     @Suppress("unused")
+    fun getPlaygroundDir(): String {
+        val dir = getExternalFilesDir("playground") ?: filesDir
+        if (!dir.exists()) dir.mkdirs()
+        return dir.absolutePath
+    }
+
+    @Suppress("unused")
     fun getSavedToken(): String = AethraPushPrefs.getToken(applicationContext)
 
     @Suppress("unused")

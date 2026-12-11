@@ -2,7 +2,7 @@
 
 {% block title %}Playground — Aethravox Studios{% endblock %}
 {% block body_class %}app-fullscreen{% endblock %}
-{% block tagline %}Editor de HTML · CSS · JS{% endblock %}
+{% block tagline %}Laboratorio Web · Rust Multi-Archivo · Carpeta Local{% endblock %}
 
 {% block content %}
 <div class="playground-wrap">
@@ -11,21 +11,30 @@
         <h2>Playground</h2>
         <span class="muted small">Sesión de <strong>{{ username }}</strong></span>
 
+        <div class="playground-mode-switch" role="group" aria-label="Modo de Playground">
+            <button type="button" class="pg-mode-btn active" data-mode="web">🌐 Web en vivo</button>
+            <button type="button" class="pg-mode-btn" data-mode="rust">🦀 Rust Multi-Archivo</button>
+            <button type="button" class="pg-mode-btn" data-mode="multi">📁 Proyecto Libre</button>
+        </div>
+
         <div class="playground-actions">
-            <button type="button" id="btn-run" class="btn btn-primary btn-sm" title="Re-ejecutar (Ctrl+S)">
-                Ejecutar
+            <button type="button" id="btn-folder-grant" class="btn btn-secondary btn-sm" title="Dar permiso a una carpeta para que Aris guarde archivos directo">
+                📂 Dar carpeta a Aris
             </button>
-            <button type="button" id="btn-save" class="btn btn-secondary btn-sm" title="Guardar en este navegador">
-                Guardar
+            <button type="button" id="btn-run" class="btn btn-primary btn-sm" title="Ejecutar / Actualizar vista previa (Ctrl+S)">
+                ▶ Ejecutar
             </button>
-            <button type="button" id="btn-load" class="btn btn-secondary btn-sm" title="Cargar último guardado">
-                Cargar
+            <button type="button" id="btn-save" class="btn btn-secondary btn-sm" title="Guardar en carpeta vinculada o navegador">
+                💾 Guardar
             </button>
-            <button type="button" id="btn-download" class="btn btn-secondary btn-sm" title="Descargar .html completo">
-                Descargar
+            <button type="button" id="btn-load" class="btn btn-secondary btn-sm" title="Cargar de carpeta o último guardado">
+                📥 Cargar
             </button>
-            <button type="button" id="btn-clear" class="btn btn-secondary btn-sm" title="Vaciar todo">
-                Limpiar
+            <button type="button" id="btn-download" class="btn btn-secondary btn-sm" title="Descargar proyecto">
+                ⬇ Descargar
+            </button>
+            <button type="button" id="btn-clear" class="btn btn-secondary btn-sm" title="Reiniciar proyecto">
+                🗑 Limpiar
             </button>
         </div>
     </div>
@@ -33,16 +42,29 @@
     {% if can_use_aris_playground %}
     <div class="playground-aris-bar">
         <div class="playground-aris-head">
-            <strong>Aris · Copiloto</strong>
-            <div class="playground-aris-chips">
-                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-prompt="Calculadora interactiva estilo neón con historial">Calculadora</button>
-                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-prompt="Mini tablero Kanban interactivo para tareas">Kanban</button>
-                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-prompt="Reloj digital y cronómetro minimalista con tema oscuro">Cronómetro</button>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <strong>Aris · Copiloto</strong>
+                <span id="folder-badge" class="pg-folder-badge">Sin carpeta local (guardado en navegador)</span>
+            </div>
+            <div class="playground-aris-chips" id="aris-chips-web">
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="web" data-prompt="Calculadora interactiva estilo neón con historial">Calculadora</button>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="web" data-prompt="Mini tablero Kanban interactivo para tareas">Kanban</button>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="web" data-prompt="Reloj digital y cronómetro minimalista con tema oscuro">Cronómetro</button>
+            </div>
+            <div class="playground-aris-chips" id="aris-chips-rust" hidden>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="rust" data-prompt="Gestor de tareas CLI interactivo en Rust guardado en archivo JSON/texto simple usando solo std">CLI Tareas</button>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="rust" data-prompt="Mini juego RPG de aventura por turnos en consola en Rust dividido en módulos src/game.rs y src/main.rs">Juego RPG</button>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="rust" data-prompt="Mini servidor HTTP multihilo en Rust usando solo std::net::TcpListener con rutas JSON">Servidor HTTP</button>
+            </div>
+            <div class="playground-aris-chips" id="aris-chips-multi" hidden>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="multi" data-prompt="App web modular con index.html, styles.css, app.js y README.md de un sintetizador musical">Sintetizador Web</button>
+                <button type="button" class="btn btn-secondary btn-sm aris-tpl-btn" data-mode="multi" data-prompt="Proyecto Rust completo con Cargo.toml, src/main.rs, src/engine.rs y README.md para simular partículas ASCII">Simulador Rust</button>
             </div>
         </div>
         <div class="playground-aris-row">
             <input type="text" id="aris-pg-prompt" class="form-input" style="margin:0;flex:1;"
                 placeholder="Pídele a Aris HTML, CSS y JS (ej: Crea una landing de estudio musical con botones)...">
+            <button type="button" id="aris-pg-skip" class="btn btn-secondary btn-sm" hidden>Completar</button>
             <button type="button" id="aris-pg-generate" class="btn btn-primary btn-sm">Generar código</button>
         </div>
         <div id="aris-pg-note" class="muted small" hidden style="margin-top:6px;"></div>
@@ -57,10 +79,22 @@
 
     <div class="playground-grid">
         <div class="playground-editor-pane">
-            <div class="editor-tabs">
+            <!-- Tabs clásicas Web -->
+            <div class="editor-tabs" id="web-editor-tabs">
                 <button type="button" class="editor-tab active" data-tab="html">HTML</button>
                 <button type="button" class="editor-tab" data-tab="css">CSS</button>
                 <button type="button" class="editor-tab" data-tab="js">JS</button>
+                <button type="button" id="btn-copy-active" class="pg-tab-tool" title="Copiar archivo actual">📋 Copiar</button>
+            </div>
+
+            <!-- Tabs multi-archivo (Rust / Libre) -->
+            <div class="editor-tabs pg-multi-tabs-bar" id="multi-editor-tabs" hidden>
+                <div id="multi-tabs-list" class="pg-multi-tabs-list"></div>
+                <div class="pg-multi-tab-tools">
+                    <button type="button" id="btn-new-file" class="pg-tab-tool" title="Crear nuevo archivo">+ Archivo</button>
+                    <button type="button" id="btn-rename-file" class="pg-tab-tool" title="Renombrar archivo actual">✎</button>
+                    <button type="button" id="btn-copy-multi" class="pg-tab-tool" title="Copiar código del archivo actual">📋</button>
+                </div>
             </div>
 
             <div class="editor-panels">
@@ -73,13 +107,17 @@
                 <textarea id="editor-js" class="editor-panel" hidden
                     spellcheck="false" autocomplete="off" autocapitalize="off"
                     placeholder="// JavaScript puro (sin imports, sin fetch externo)&#10;document.getElementById('b').addEventListener('click', () => {&#10;  alert('¡Hola desde JS!');&#10;});"></textarea>
+                <textarea id="editor-multifile" class="editor-panel" hidden
+                    spellcheck="false" autocomplete="off" autocapitalize="off"
+                    placeholder="// Selecciona o crea un archivo para editar..."></textarea>
             </div>
         </div>
 
+        <!-- Panel derecho: Vista previa Web O Panel Carpeta & Compilación -->
         <div class="playground-preview-pane">
             <div class="preview-header">
-                <span class="preview-title">Vista previa</span>
-                <div class="preview-controls">
+                <span class="preview-title" id="right-pane-title">Vista previa</span>
+                <div class="preview-controls" id="web-preview-controls">
                     <label class="preview-autorun">
                         <input type="checkbox" id="auto-run" checked>
                         <span>Auto-ejecutar</span>
@@ -87,17 +125,76 @@
                     <button type="button" id="btn-refresh" class="btn-icon" title="Refrescar preview">⟳</button>
                     <button type="button" id="btn-new-window" class="btn-icon" title="Abrir en nueva pestaña">⧉</button>
                 </div>
+                <div class="preview-controls" id="multi-preview-controls" hidden>
+                    <button type="button" id="btn-toggle-right-view" class="btn btn-secondary btn-sm">Ver Vista Previa HTML</button>
+                </div>
             </div>
+
             <iframe id="preview-frame" class="preview-frame"
                 sandbox="allow-scripts allow-forms allow-modals allow-popups"
                 title="Vista previa del playground"></iframe>
+
+            <div id="rust-workspace-pane" class="pg-workspace-pane" hidden>
+                <div class="pg-ws-card">
+                    <div class="pg-ws-card-head">
+                        <strong>📂 Carpeta Local con Permiso</strong>
+                        <span id="pg-fs-support-pill" class="pg-pill"></span>
+                    </div>
+                    <p class="muted small" id="pg-folder-desc" style="margin:6px 0 10px;">
+                        Dale permiso a una carpeta de tu equipo y Aris escribirá todos los archivos directo ahí (sin tener que descargar ZIP cada vez).
+                    </p>
+                    <div class="pg-ws-btn-row">
+                        <button type="button" id="btn-ws-pick-folder" class="btn btn-primary btn-sm">📂 Elegir / Dar carpeta</button>
+                        <button type="button" id="btn-ws-sync-now" class="btn btn-secondary btn-sm" disabled>💾 Escribir archivos ahora</button>
+                        <button type="button" id="btn-ws-read-now" class="btn btn-secondary btn-sm" disabled>📥 Leer de carpeta</button>
+                        <button type="button" id="btn-ws-download-zip" class="btn btn-secondary btn-sm">⬇ Descargar ZIP</button>
+                    </div>
+                </div>
+
+                <div class="pg-ws-card">
+                    <div class="pg-ws-card-head">
+                        <strong>📄 Archivos del proyecto</strong>
+                        <span id="pg-files-count" class="muted small">0 archivos</span>
+                    </div>
+                    <div id="pg-files-list" class="pg-files-list"></div>
+                </div>
+
+                <div class="pg-ws-card">
+                    <div class="pg-ws-card-head">
+                        <strong>⚙ Compilar en tu carpeta (sin gastar servidor)</strong>
+                    </div>
+                    <p class="muted small" style="margin:6px 0 8px;">
+                        Abre la terminal dentro de tu carpeta conectada y ejecuta:
+                    </p>
+                    <div class="pg-cmd-row">
+                        <code>cargo check</code>
+                        <button type="button" class="btn btn-secondary btn-sm pg-copy-cmd" data-cmd="cargo check">Copiar</button>
+                        <code>cargo run</code>
+                        <button type="button" class="btn btn-secondary btn-sm pg-copy-cmd" data-cmd="cargo run">Copiar</button>
+                        <code>cargo build --release</code>
+                        <button type="button" class="btn btn-secondary btn-sm pg-copy-cmd" data-cmd="cargo build --release">Copiar</button>
+                    </div>
+                </div>
+
+                {% if can_use_aris_playground %}
+                <div class="pg-ws-card">
+                    <div class="pg-ws-card-head">
+                        <strong>🔧 ¿Error al compilar? Pásalo a Aris</strong>
+                    </div>
+                    <textarea id="pg-compiler-errors" class="pg-err-input" rows="4"
+                        placeholder="Pega aquí la salida de error de cargo check / cargo build y Aris corregirá los archivos automáticamente..."></textarea>
+                    <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                        <button type="button" id="btn-aris-fix-errors" class="btn btn-primary btn-sm">🔧 Corregir errores con Aris</button>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
         </div>
     </div>
 
     <div class="playground-foot">
-        <span class="muted small">
-            Tu código se guarda en este navegador (localStorage) — no se envía al servidor.
-            Descarga cuando termines y tendrás un .html autocontenido.
+        <span class="muted small" id="playground-foot-note">
+            Tu código se guarda en este navegador (localStorage / IndexedDB) o directo en la carpeta local que autorices para Aris.
         </span>
     </div>
 </div>
@@ -107,6 +204,9 @@
     'use strict';
 
     const STORAGE_KEY = 'aethravox_playground_v1';
+    const MULTI_STORAGE_KEY = 'aethravox_playground_multi_v1';
+    const IDB_NAME = 'aethravox_playground_db';
+    const IDB_STORE = 'handles';
     const RUN_DEBOUNCE_MS = 500;
 
     const editors = {
@@ -114,17 +214,475 @@
         css:  document.getElementById('editor-css'),
         js:   document.getElementById('editor-js'),
     };
+    const multiEditor = document.getElementById('editor-multifile');
     const previewFrame = document.getElementById('preview-frame');
+    const rustWorkspacePane = document.getElementById('rust-workspace-pane');
     const statusEl = document.getElementById('playground-status');
     const autoRun = document.getElementById('auto-run');
+    const webEditorTabs = document.getElementById('web-editor-tabs');
+    const multiEditorTabs = document.getElementById('multi-editor-tabs');
+    const multiTabsList = document.getElementById('multi-tabs-list');
+    const rightPaneTitle = document.getElementById('right-pane-title');
+    const webPreviewControls = document.getElementById('web-preview-controls');
+    const multiPreviewControls = document.getElementById('multi-preview-controls');
+    const toggleRightBtn = document.getElementById('btn-toggle-right-view');
+    const folderBadge = document.getElementById('folder-badge');
+    const fsSupportPill = document.getElementById('pg-fs-support-pill');
+    const filesListEl = document.getElementById('pg-files-list');
+    const filesCountEl = document.getElementById('pg-files-count');
 
+    const supportsFolderPicker = typeof window.showDirectoryPicker === 'function';
+
+    let currentMode = 'web'; // 'web' | 'rust' | 'multi'
+    let showPreviewInMulti = false;
     let debounceTimer = null;
+    let dirHandle = null;
+    let folderSyncTimer = null;
+    let pgStreamToken = 0;
 
-    // ====== Tabs ======
-    document.querySelectorAll('.editor-tab').forEach(tab => {
+    let projectFiles = [
+        {
+            path: 'Cargo.toml',
+            content: '[package]\nname = "aethravox_app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n'
+        },
+        {
+            path: 'src/main.rs',
+            content: 'mod app;\n\nfn main() {\n    app::run();\n}\n'
+        },
+        {
+            path: 'src/app.rs',
+            content: 'pub fn run() {\n    println!("¡Hola desde Aethravox Rust Playground!");\n}\n'
+        }
+    ];
+    let activeFilePath = 'src/main.rs';
+
+    // ====== IndexedDB para recordar DirectoryHandle ======
+    function openIdb() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                reject(new Error('IndexedDB no disponible'));
+                return;
+            }
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function saveStoredDirHandle(handle) {
+        try {
+            const db = await openIdb();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).put(handle, 'dirHandle');
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+        } catch (_) {}
+    }
+
+    async function loadStoredDirHandle() {
+        try {
+            const db = await openIdb();
+            return await new Promise((resolve) => {
+                const tx = db.transaction(IDB_STORE, 'readonly');
+                const req = tx.objectStore(IDB_STORE).get('dirHandle');
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            });
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function ensureFolderPermission(handle, askIfNeeded) {
+        if (!handle) return false;
+        try {
+            const opts = { mode: 'readwrite' };
+            if ((await handle.queryPermission(opts)) === 'granted') return true;
+            if (!askIfNeeded) return false;
+            return (await handle.requestPermission(opts)) === 'granted';
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function updateFolderUI() {
+        if (fsSupportPill) {
+            if (supportsFolderPicker) {
+                fsSupportPill.textContent = dirHandle ? 'Permiso concedido' : 'Listo para vincular';
+                fsSupportPill.className = 'pg-pill ' + (dirHandle ? 'pg-pill-ok' : '');
+            } else {
+                fsSupportPill.textContent = 'Navegador sin File System API (usa ZIP / IndexedDB)';
+                fsSupportPill.className = 'pg-pill pg-pill-warn';
+            }
+        }
+        const btnGrant = document.getElementById('btn-folder-grant');
+        const btnWsSync = document.getElementById('btn-ws-sync-now');
+        const btnWsRead = document.getElementById('btn-ws-read-now');
+        if (dirHandle) {
+            if (folderBadge) {
+                folderBadge.textContent = '📂 Carpeta: ' + dirHandle.name + ' (auto-guardado)';
+                folderBadge.classList.add('connected');
+            }
+            if (btnGrant) btnGrant.textContent = '📂 ' + dirHandle.name;
+            if (btnWsSync) btnWsSync.disabled = false;
+            if (btnWsRead) btnWsRead.disabled = false;
+        } else {
+            if (folderBadge) {
+                folderBadge.textContent = supportsFolderPicker
+                    ? 'Sin carpeta local (puedes autorizar una carpeta)'
+                    : 'Guardado local en navegador (descarga ZIP disponible)';
+                folderBadge.classList.remove('connected');
+            }
+            if (btnGrant) btnGrant.textContent = '📂 Dar carpeta a Aris';
+            if (btnWsSync) btnWsSync.disabled = true;
+            if (btnWsRead) btnWsRead.disabled = true;
+        }
+    }
+
+    function getCurrentFilesSnapshot() {
+        if (currentMode === 'web') {
+            const list = [];
+            if (editors.html.value.trim()) list.push({ path: 'index.html', content: editors.html.value });
+            if (editors.css.value.trim())  list.push({ path: 'styles.css', content: editors.css.value });
+            if (editors.js.value.trim())   list.push({ path: 'app.js', content: editors.js.value });
+            return list;
+        }
+        syncActiveMultiEditorToMemory();
+        return projectFiles.map(f => ({ path: f.path, content: f.content }));
+    }
+
+    async function writeProjectToDirHandle(askIfNeeded) {
+        if (!dirHandle) return false;
+        const ok = await ensureFolderPermission(dirHandle, askIfNeeded);
+        if (!ok) return false;
+        const files = getCurrentFilesSnapshot();
+        for (const f of files) {
+            const parts = f.path.split('/').map(s => s.trim()).filter(s => s && s !== '.' && s !== '..');
+            if (!parts.length) continue;
+            let cursor = dirHandle;
+            for (let i = 0; i < parts.length - 1; i++) {
+                cursor = await cursor.getDirectoryHandle(parts[i], { create: true });
+            }
+            const fh = await cursor.getFileHandle(parts[parts.length - 1], { create: true });
+            const writable = await fh.createWritable();
+            await writable.write(f.content);
+            await writable.close();
+        }
+        return true;
+    }
+
+    async function readDirectoryRecursive(handle, prefix, out, depth) {
+        if (depth > 4 || out.length >= 40) return;
+        for await (const [name, entry] of handle.entries()) {
+            if (name === 'target' || name === '.git' || name === 'node_modules') continue;
+            const rel = prefix ? (prefix + '/' + name) : name;
+            if (entry.kind === 'directory') {
+                await readDirectoryRecursive(entry, rel, out, depth + 1);
+            } else if (entry.kind === 'file') {
+                const file = await entry.getFile();
+                if (file.size <= 250_000) {
+                    const text = await file.text();
+                    out.push({ path: rel, content: text });
+                }
+            }
+        }
+    }
+
+    async function pickFolderForAris() {
+        if (!supportsFolderPicker) {
+            flashStatus('Tu navegador no soporta carpetas locales directas. Usa Descargar ZIP.', 'warning', 3500);
+            return;
+        }
+        try {
+            const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            const ok = await ensureFolderPermission(handle, true);
+            if (!ok) {
+                flashStatus('Permiso de escritura rechazado.', 'warning', 2500);
+                return;
+            }
+            dirHandle = handle;
+            await saveStoredDirHandle(handle);
+            updateFolderUI();
+            await writeProjectToDirHandle(false);
+            flashStatus('📂 Carpeta "' + handle.name + '" conectada. Aris ya puede guardar aquí.', 'success', 3000);
+        } catch (err) {
+            if (err && err.name !== 'AbortError') {
+                flashStatus('No se pudo abrir carpeta: ' + err.message, 'error', 3000);
+            }
+        }
+    }
+
+    function scheduleFolderAutoWrite() {
+        if (!dirHandle) return;
+        clearTimeout(folderSyncTimer);
+        folderSyncTimer = setTimeout(() => {
+            writeProjectToDirHandle(false).catch(() => {});
+        }, 700);
+    }
+
+    // ====== ZIP puro en JS (sin dependencias externas) ======
+    const crcTable = (function() {
+        const t = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+            t[n] = c >>> 0;
+        }
+        return t;
+    })();
+
+    function crc32(bytes) {
+        let c = 0xFFFFFFFF;
+        for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+        return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function buildZipBlob(files) {
+        const enc = new TextEncoder();
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+        for (const f of files) {
+            const nameBytes = enc.encode(f.path);
+            const dataBytes = enc.encode(f.content);
+            const crc = crc32(dataBytes);
+            const lh = new ArrayBuffer(30);
+            const lv = new DataView(lh);
+            lv.setUint32(0, 0x04034b50, true);
+            lv.setUint16(4, 20, true);
+            lv.setUint16(6, 0x0800, true);
+            lv.setUint16(8, 0, true);
+            lv.setUint16(10, 0, true);
+            lv.setUint16(12, 0, true);
+            lv.setUint32(14, crc, true);
+            lv.setUint32(18, dataBytes.length, true);
+            lv.setUint32(22, dataBytes.length, true);
+            lv.setUint16(26, nameBytes.length, true);
+            lv.setUint16(28, 0, true);
+            localParts.push(new Uint8Array(lh), nameBytes, dataBytes);
+
+            const ch = new ArrayBuffer(46);
+            const cv = new DataView(ch);
+            cv.setUint32(0, 0x02014b50, true);
+            cv.setUint16(4, 20, true);
+            cv.setUint16(6, 20, true);
+            cv.setUint16(8, 0x0800, true);
+            cv.setUint16(10, 0, true);
+            cv.setUint16(12, 0, true);
+            cv.setUint16(14, 0, true);
+            cv.setUint32(16, crc, true);
+            cv.setUint32(20, dataBytes.length, true);
+            cv.setUint32(24, dataBytes.length, true);
+            cv.setUint16(28, nameBytes.length, true);
+            cv.setUint16(30, 0, true);
+            cv.setUint16(32, 0, true);
+            cv.setUint16(34, 0, true);
+            cv.setUint16(36, 0, true);
+            cv.setUint32(38, 0, true);
+            cv.setUint32(42, offset, true);
+            centralParts.push(new Uint8Array(ch), nameBytes);
+
+            offset += 30 + nameBytes.length + dataBytes.length;
+        }
+        const centralLen = centralParts.reduce((s, p) => s + p.length, 0);
+        const eocd = new ArrayBuffer(22);
+        const ev = new DataView(eocd);
+        ev.setUint32(0, 0x06054b50, true);
+        ev.setUint16(4, 0, true);
+        ev.setUint16(6, 0, true);
+        ev.setUint16(8, files.length, true);
+        ev.setUint16(10, files.length, true);
+        ev.setUint32(12, centralLen, true);
+        ev.setUint32(16, offset, true);
+        ev.setUint16(20, 0, true);
+        return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: 'application/zip' });
+    }
+
+    // ====== Multi-archivo UI ======
+    function getActiveMultiFile() {
+        return projectFiles.find(f => f.path === activeFilePath) || projectFiles[0] || null;
+    }
+
+    function syncActiveMultiEditorToMemory() {
+        if (!multiEditor || currentMode === 'web') return;
+        const f = getActiveMultiFile();
+        if (f) f.content = multiEditor.value;
+    }
+
+    function renderMultiTabs() {
+        if (!multiTabsList) return;
+        if (!projectFiles.length) {
+            projectFiles = [{ path: 'README.md', content: '# Proyecto Aethravox\n' }];
+        }
+        if (!projectFiles.some(f => f.path === activeFilePath)) {
+            activeFilePath = projectFiles[0].path;
+        }
+        multiTabsList.innerHTML = '';
+        projectFiles.forEach((file) => {
+            const wrap = document.createElement('div');
+            wrap.className = 'pg-file-tab-wrap' + (file.path === activeFilePath ? ' active' : '');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'editor-tab' + (file.path === activeFilePath ? ' active' : '');
+            btn.textContent = file.path;
+            btn.addEventListener('click', () => selectMultiFile(file.path));
+            wrap.appendChild(btn);
+
+            if (projectFiles.length > 1) {
+                const del = document.createElement('button');
+                del.type = 'button';
+                del.className = 'pg-file-del';
+                del.textContent = '×';
+                del.title = 'Eliminar ' + file.path;
+                del.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (!confirm('¿Eliminar "' + file.path + '"?')) return;
+                    projectFiles = projectFiles.filter(x => x.path !== file.path);
+                    if (activeFilePath === file.path) activeFilePath = projectFiles[0].path;
+                    renderMultiTabs();
+                    loadActiveMultiEditor();
+                    saveMultiLocal();
+                });
+                wrap.appendChild(del);
+            }
+            multiTabsList.appendChild(wrap);
+        });
+
+        const active = getActiveMultiFile();
+        if (multiEditor && active) {
+            multiEditor.value = active.content;
+        }
+        renderFilesSummaryList();
+    }
+
+    function loadActiveMultiEditor() {
+        const active = getActiveMultiFile();
+        if (multiEditor && active) {
+            multiEditor.value = active.content;
+        }
+    }
+
+    function selectMultiFile(path) {
+        syncActiveMultiEditorToMemory();
+        activeFilePath = path;
+        renderMultiTabs();
+        loadActiveMultiEditor();
+        if (multiEditor) multiEditor.focus();
+    }
+
+    function renderFilesSummaryList() {
+        if (!filesListEl || !filesCountEl) return;
+        filesCountEl.textContent = projectFiles.length + (projectFiles.length === 1 ? ' archivo' : ' archivos');
+        filesListEl.innerHTML = '';
+        projectFiles.forEach((f) => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'pg-file-row' + (f.path === activeFilePath ? ' active' : '');
+            const lines = f.content ? f.content.split('\n').length : 0;
+            row.innerHTML = '<span>📄 ' + escapeHtml(f.path) + '</span><span class="muted small">' + lines + ' líneas</span>';
+            row.addEventListener('click', () => selectMultiFile(f.path));
+            filesListEl.appendChild(row);
+        });
+    }
+
+    function escapeHtml(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function saveMultiLocal() {
+        try {
+            syncActiveMultiEditorToMemory();
+            localStorage.setItem(MULTI_STORAGE_KEY, JSON.stringify({
+                mode: currentMode,
+                activeFilePath,
+                files: projectFiles,
+                ts: Date.now()
+            }));
+        } catch (_) {}
+    }
+
+    function updateModeUI() {
+        document.querySelectorAll('.pg-mode-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.mode === currentMode);
+        });
+
+        const chipsWeb = document.getElementById('aris-chips-web');
+        const chipsRust = document.getElementById('aris-chips-rust');
+        const chipsMulti = document.getElementById('aris-chips-multi');
+        if (chipsWeb) chipsWeb.hidden = currentMode !== 'web';
+        if (chipsRust) chipsRust.hidden = currentMode !== 'rust';
+        if (chipsMulti) chipsMulti.hidden = currentMode !== 'multi';
+
+        const pgPrompt = document.getElementById('aris-pg-prompt');
+        if (pgPrompt) {
+            if (currentMode === 'rust') {
+                pgPrompt.placeholder = 'Pídele a Aris un proyecto Rust en varios archivos (ej: Juego de trivia o servidor HTTP std)...';
+            } else if (currentMode === 'multi') {
+                pgPrompt.placeholder = 'Pídele a Aris cualquier proyecto multi-archivo (Web, Rust, Python, JSON...)';
+            } else {
+                pgPrompt.placeholder = 'Pídele a Aris HTML, CSS y JS (ej: Crea una landing de estudio musical con botones)...';
+            }
+        }
+
+        if (currentMode === 'web') {
+            webEditorTabs.hidden = false;
+            multiEditorTabs.hidden = true;
+            multiEditor.hidden = true;
+            multiEditor.classList.remove('active');
+            const activeTab = document.querySelector('#web-editor-tabs .editor-tab.active');
+            const tabKey = activeTab ? activeTab.dataset.tab : 'html';
+            Object.entries(editors).forEach(([k, el]) => {
+                el.hidden = (k !== tabKey);
+                el.classList.toggle('active', k === tabKey);
+            });
+            webPreviewControls.hidden = false;
+            multiPreviewControls.hidden = true;
+            previewFrame.hidden = false;
+            rustWorkspacePane.hidden = true;
+            rightPaneTitle.textContent = 'Vista previa';
+            run();
+        } else {
+            webEditorTabs.hidden = true;
+            multiEditorTabs.hidden = false;
+            Object.values(editors).forEach(el => { el.hidden = true; el.classList.remove('active'); });
+            multiEditor.hidden = false;
+            multiEditor.classList.add('active');
+            webPreviewControls.hidden = true;
+            multiPreviewControls.hidden = false;
+            renderMultiTabs();
+
+            const hasHtml = projectFiles.some(f => f.path.toLowerCase().endsWith('.html'));
+            if (toggleRightBtn) {
+                toggleRightBtn.hidden = !hasHtml;
+                toggleRightBtn.textContent = showPreviewInMulti ? 'Ver Carpeta y Compilador' : 'Ver Vista Previa HTML';
+            }
+            if (showPreviewInMulti && hasHtml) {
+                previewFrame.hidden = false;
+                rustWorkspacePane.hidden = true;
+                rightPaneTitle.textContent = 'Vista previa HTML';
+                runMultiWebPreview();
+            } else {
+                showPreviewInMulti = false;
+                previewFrame.hidden = true;
+                rustWorkspacePane.hidden = false;
+                rightPaneTitle.textContent = currentMode === 'rust' ? 'Carpeta Local & Rust Cargo' : 'Carpeta Local & Proyecto';
+            }
+        }
+    }
+
+    // ====== Tabs Web ======
+    document.querySelectorAll('#web-editor-tabs .editor-tab').forEach(tab => {
         tab.addEventListener('click', () => {
             const target = tab.dataset.tab;
-            document.querySelectorAll('.editor-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('#web-editor-tabs .editor-tab').forEach(t => t.classList.remove('active'));
             tab.classList.add('active');
             Object.entries(editors).forEach(([key, el]) => {
                 if (key === target) { el.hidden = false; el.classList.add('active'); }
@@ -134,54 +692,86 @@
         });
     });
 
+    document.querySelectorAll('.pg-mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (currentMode !== 'web') syncActiveMultiEditorToMemory();
+            currentMode = btn.dataset.mode || 'web';
+            showPreviewInMulti = false;
+            updateModeUI();
+        });
+    });
+
+    if (toggleRightBtn) {
+        toggleRightBtn.addEventListener('click', () => {
+            showPreviewInMulti = !showPreviewInMulti;
+            updateModeUI();
+        });
+    }
+
     // ====== Construir HTML combinado para el iframe ======
-    function buildPreviewHtml() {
-        const html = editors.html.value;
-        const css  = editors.css.value;
-        const js   = editors.js.value;
-        // Si no hay <html> ni <body>, envolver automáticamente.
+    function buildPreviewHtmlFromParts(html, css, js) {
         const hasStructure = /<(html|body|head)[\s>]/i.test(html);
-        let combined;
         if (hasStructure) {
-            // Insertar <style> y <script> justo antes de </body> (o al final del doc).
-            combined = html.replace(/<\/body>/i, `<style>\n${css}\n</style>\n<script>\n${js}\n<\/script>\n</body>`);
+            let combined = html.replace(/<\/body>/i, `<style>\n${css}\n</style>\n<script>\n${js}\n<\/script>\n</body>`);
             if (!/<\/body>/i.test(html)) {
                 combined = html + `<style>\n${css}\n</style>\n<script>\n${js}\n<\/script>`;
             }
-        } else {
-            combined = `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<style>
-${css}
-</style>
-</head>
-<body>
-${html}
-<script>
-${js}
-<\/script>
-</body>
-</html>`;
+            return combined;
         }
-        return combined;
+        return `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="UTF-8">\n<style>\n${css}\n</style>\n</head>\n<body>\n${html}\n<script>\n${js}\n<\/script>\n</body>\n</html>`;
     }
 
-    // ====== Ejecutar preview ======
+    function buildPreviewHtml() {
+        return buildPreviewHtmlFromParts(editors.html.value, editors.css.value, editors.js.value);
+    }
+
+    function runMultiWebPreview() {
+        syncActiveMultiEditorToMemory();
+        const htmlFile = projectFiles.find(f => f.path.toLowerCase() === 'index.html')
+            || projectFiles.find(f => f.path.toLowerCase().endsWith('.html'));
+        const cssFile = projectFiles.find(f => f.path.toLowerCase().endsWith('.css'));
+        const jsFile = projectFiles.find(f => f.path.toLowerCase().endsWith('.js'));
+        if (!htmlFile) return false;
+        previewFrame.srcdoc = buildPreviewHtmlFromParts(
+            htmlFile.content,
+            cssFile ? cssFile.content : '',
+            jsFile ? jsFile.content : ''
+        );
+        return true;
+    }
+
     function run() {
-        const doc = buildPreviewHtml();
-        previewFrame.srcdoc = doc;
-        flashStatus('Ejecutado', 'info', 800);
+        if (currentMode === 'web') {
+            previewFrame.srcdoc = buildPreviewHtml();
+            flashStatus('Ejecutado', 'info', 800);
+            return;
+        }
+        if (runMultiWebPreview()) {
+            showPreviewInMulti = true;
+            updateModeUI();
+            flashStatus('Vista previa actualizada', 'info', 900);
+        } else {
+            writeProjectToDirHandle(false).then((wrote) => {
+                if (wrote) flashStatus('Sincronizado en carpeta. Ejecuta "cargo run" en tu terminal.', 'success', 2200);
+                else flashStatus('Vincula una carpeta o descarga ZIP para compilar con cargo run.', 'info', 2200);
+            });
+        }
     }
 
     function scheduleAutoRun() {
-        if (!autoRun.checked) return;
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(run, RUN_DEBOUNCE_MS);
+        if (currentMode === 'web') {
+            scheduleFolderAutoWrite();
+            if (!autoRun.checked) return;
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(run, RUN_DEBOUNCE_MS);
+        } else {
+            syncActiveMultiEditorToMemory();
+            saveMultiLocal();
+            renderFilesSummaryList();
+            scheduleFolderAutoWrite();
+        }
     }
 
-    // ====== Status flash ======
     function flashStatus(message, type, duration) {
         if (!statusEl) return;
         statusEl.textContent = message;
@@ -191,48 +781,132 @@ ${js}
         statusEl._timer = setTimeout(() => { statusEl.hidden = true; }, duration || 2000);
     }
 
-    // ====== Listeners de input ======
-    Object.values(editors).forEach(el => {
-        el.addEventListener('input', scheduleAutoRun);
+    Object.values(editors).forEach(el => el.addEventListener('input', scheduleAutoRun));
+    if (multiEditor) multiEditor.addEventListener('input', scheduleAutoRun);
+
+    // ====== Botones Toolbar y Workspace ======
+    document.getElementById('btn-folder-grant').addEventListener('click', pickFolderForAris);
+    const wsPick = document.getElementById('btn-ws-pick-folder');
+    if (wsPick) wsPick.addEventListener('click', pickFolderForAris);
+
+    const wsSyncNow = document.getElementById('btn-ws-sync-now');
+    if (wsSyncNow) wsSyncNow.addEventListener('click', async () => {
+        const ok = await writeProjectToDirHandle(true);
+        if (ok) flashStatus('Archivos escritos en "' + dirHandle.name + '"', 'success', 2000);
     });
 
-    // ====== Botones ======
+    const wsReadNow = document.getElementById('btn-ws-read-now');
+    if (wsReadNow) wsReadNow.addEventListener('click', async () => {
+        if (!dirHandle) return;
+        const ok = await ensureFolderPermission(dirHandle, true);
+        if (!ok) return;
+        const loaded = [];
+        await readDirectoryRecursive(dirHandle, '', loaded, 0);
+        if (!loaded.length) {
+            flashStatus('La carpeta no contiene archivos legibles aún.', 'warning', 2000);
+            return;
+        }
+        projectFiles = loaded;
+        activeFilePath = loaded.find(f => f.path === 'src/main.rs' || f.path === 'index.html')?.path || loaded[0].path;
+        saveMultiLocal();
+        updateModeUI();
+        flashStatus('Cargados ' + loaded.length + ' archivos desde "' + dirHandle.name + '"', 'success', 2000);
+    });
+
     document.getElementById('btn-run').addEventListener('click', run);
     document.getElementById('btn-refresh').addEventListener('click', run);
 
-    document.getElementById('btn-save').addEventListener('click', () => {
-        const data = { html: editors.html.value, css: editors.css.value, js: editors.js.value, ts: Date.now() };
+    document.getElementById('btn-save').addEventListener('click', async () => {
         try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-            flashStatus('Guardado en este navegador', 'success', 1500);
+            if (currentMode === 'web') {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    html: editors.html.value, css: editors.css.value, js: editors.js.value, ts: Date.now()
+                }));
+            } else {
+                saveMultiLocal();
+            }
+            const wroteDir = await writeProjectToDirHandle(true);
+            flashStatus(
+                wroteDir ? 'Guardado en carpeta "' + dirHandle.name + '" y navegador' : 'Guardado en este navegador',
+                'success',
+                1800
+            );
         } catch (e) {
             flashStatus('Error al guardar: ' + e.message, 'error', 3000);
         }
     });
 
-    document.getElementById('btn-load').addEventListener('click', () => {
+    document.getElementById('btn-load').addEventListener('click', async () => {
+        if (dirHandle && currentMode !== 'web') {
+            document.getElementById('btn-ws-read-now').click();
+            return;
+        }
         try {
-            const raw = localStorage.getItem(STORAGE_KEY);
-            if (!raw) { flashStatus('No hay nada guardado todavía', 'warning', 1500); return; }
-            const data = JSON.parse(raw);
-            if (typeof data.html === 'string') editors.html.value = data.html;
-            if (typeof data.css  === 'string') editors.css.value  = data.css;
-            if (typeof data.js   === 'string') editors.js.value   = data.js;
-            run();
-            flashStatus('Cargado', 'success', 1500);
+            if (currentMode === 'web') {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) { flashStatus('No hay nada guardado todavía', 'warning', 1500); return; }
+                const data = JSON.parse(raw);
+                if (typeof data.html === 'string') editors.html.value = data.html;
+                if (typeof data.css  === 'string') editors.css.value  = data.css;
+                if (typeof data.js   === 'string') editors.js.value   = data.js;
+                run();
+                flashStatus('Cargado', 'success', 1500);
+            } else {
+                const raw = localStorage.getItem(MULTI_STORAGE_KEY);
+                if (!raw) { flashStatus('No hay proyecto guardado todavía', 'warning', 1500); return; }
+                const data = JSON.parse(raw);
+                if (Array.isArray(data.files) && data.files.length) {
+                    projectFiles = data.files;
+                    activeFilePath = data.activeFilePath || projectFiles[0].path;
+                    updateModeUI();
+                    flashStatus('Proyecto cargado', 'success', 1500);
+                }
+            }
         } catch (e) {
             flashStatus('Error al cargar: ' + e.message, 'error', 3000);
         }
     });
 
     document.getElementById('btn-clear').addEventListener('click', () => {
-        if (!confirm('¿Vaciar los tres editores? Esto NO borra lo guardado en localStorage.')) return;
-        Object.values(editors).forEach(el => { el.value = ''; });
-        run();
-        flashStatus('Limpiado', 'info', 1000);
+        if (currentMode === 'web') {
+            if (!confirm('¿Vaciar los tres editores HTML/CSS/JS?')) return;
+            Object.values(editors).forEach(el => { el.value = ''; });
+            run();
+        } else {
+            if (!confirm('¿Reiniciar a la plantilla base de este modo?')) return;
+            projectFiles = currentMode === 'rust'
+                ? [
+                    { path: 'Cargo.toml', content: '[package]\nname = "aethravox_app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n' },
+                    { path: 'src/main.rs', content: 'fn main() {\n    println!("Listo en Aethravox Playground!");\n}\n' }
+                  ]
+                : [{ path: 'README.md', content: '# Nuevo proyecto\n' }];
+            activeFilePath = projectFiles[projectFiles.length - 1].path;
+            updateModeUI();
+            saveMultiLocal();
+        }
+        flashStatus('Reiniciado', 'info', 1000);
     });
 
+    function downloadMultiZip() {
+        const files = getCurrentFilesSnapshot();
+        if (!files.length) return;
+        const blob = buildZipBlob(files);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = currentMode === 'rust' ? 'aethravox-rust-project.zip' : 'aethravox-project.zip';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        flashStatus('ZIP descargado', 'success', 1500);
+    }
+
     document.getElementById('btn-download').addEventListener('click', () => {
+        if (currentMode !== 'web') {
+            downloadMultiZip();
+            return;
+        }
         const doc = buildPreviewHtml();
         const blob = new Blob([doc], { type: 'text/html' });
         const url = URL.createObjectURL(blob);
@@ -247,33 +921,97 @@ ${js}
         flashStatus('Descargado', 'success', 1500);
     });
 
+    const wsDownloadZip = document.getElementById('btn-ws-download-zip');
+    if (wsDownloadZip) wsDownloadZip.addEventListener('click', downloadMultiZip);
+
     document.getElementById('btn-new-window').addEventListener('click', () => {
-        const doc = buildPreviewHtml();
+        const doc = currentMode === 'web'
+            ? buildPreviewHtml()
+            : buildPreviewHtmlFromParts(
+                (projectFiles.find(f => f.path.toLowerCase().endsWith('.html')) || { content: '' }).content,
+                (projectFiles.find(f => f.path.toLowerCase().endsWith('.css')) || { content: '' }).content,
+                (projectFiles.find(f => f.path.toLowerCase().endsWith('.js')) || { content: '' }).content
+            );
         const blob = new Blob([doc], { type: 'text/html' });
         const url = URL.createObjectURL(blob);
         window.open(url, '_blank');
         setTimeout(() => URL.revokeObjectURL(url), 5000);
     });
 
-    // ====== Atajos de teclado ======
-    document.addEventListener('keydown', (e) => {
-        // Ctrl+S / Cmd+S = ejecutar (no deja guardar la página)
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-            e.preventDefault();
-            run();
+    // Botones archivo multi-archivo (+ Archivo, Renombrar, Copiar)
+    document.getElementById('btn-new-file').addEventListener('click', () => {
+        syncActiveMultiEditorToMemory();
+        const raw = prompt('Ruta del nuevo archivo (ej. src/game.rs, README.md):', 'src/nuevo.rs');
+        if (!raw) return;
+        const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!clean || clean.includes('..')) {
+            flashStatus('Ruta inválida', 'error', 2000);
             return;
         }
-        // Ctrl+1/2/3 = cambiar de pestaña
-        if ((e.ctrlKey || e.metaKey) && (e.key === '1' || e.key === '2' || e.key === '3')) {
+        if (!projectFiles.some(f => f.path === clean)) {
+            projectFiles.push({ path: clean, content: '' });
+        }
+        activeFilePath = clean;
+        renderMultiTabs();
+        saveMultiLocal();
+        if (multiEditor) multiEditor.focus();
+    });
+
+    document.getElementById('btn-rename-file').addEventListener('click', () => {
+        const cur = getActiveMultiFile();
+        if (!cur) return;
+        const raw = prompt('Nueva ruta para "' + cur.path + '":', cur.path);
+        if (!raw) return;
+        const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!clean || clean.includes('..') || clean === cur.path) return;
+        if (projectFiles.some(f => f.path === clean)) {
+            flashStatus('Ya existe un archivo con esa ruta', 'warning', 2000);
+            return;
+        }
+        cur.path = clean;
+        activeFilePath = clean;
+        renderMultiTabs();
+        saveMultiLocal();
+    });
+
+    function copyText(txt, msg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(() => flashStatus(msg || 'Copiado', 'success', 1200));
+        }
+    }
+
+    document.getElementById('btn-copy-active').addEventListener('click', () => {
+        const activeTab = document.querySelector('#web-editor-tabs .editor-tab.active');
+        const key = activeTab ? activeTab.dataset.tab : 'html';
+        copyText(editors[key].value, key.toUpperCase() + ' copiado');
+    });
+
+    document.getElementById('btn-copy-multi').addEventListener('click', () => {
+        syncActiveMultiEditorToMemory();
+        const cur = getActiveMultiFile();
+        if (cur) copyText(cur.content, cur.path + ' copiado');
+    });
+
+    document.querySelectorAll('.pg-copy-cmd').forEach(btn => {
+        btn.addEventListener('click', () => copyText(btn.dataset.cmd || '', 'Comando copiado: ' + btn.dataset.cmd));
+    });
+
+    // Atajos de teclado
+    document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            document.getElementById('btn-save').click();
+            return;
+        }
+        if (currentMode === 'web' && (e.ctrlKey || e.metaKey) && (e.key === '1' || e.key === '2' || e.key === '3')) {
             e.preventDefault();
             const tabMap = { '1': 'html', '2': 'css', '3': 'js' };
-            const tab = document.querySelector(`.editor-tab[data-tab="${tabMap[e.key]}"]`);
+            const tab = document.querySelector(`#web-editor-tabs .editor-tab[data-tab="${tabMap[e.key]}"]`);
             if (tab) tab.click();
         }
     });
 
-    // ====== Cargar al inicio ======
-    // Si hay algo guardado, cargarlo. Si no, dejar los placeholders (vacío = se muestra el placeholder).
+    // ====== Cargar estado inicial ======
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
@@ -282,19 +1020,45 @@ ${js}
             if (typeof data.css  === 'string' && data.css)  editors.css.value  = data.css;
             if (typeof data.js   === 'string' && data.js)   editors.js.value   = data.js;
         }
-    } catch (e) { /* ignore */ }
+    } catch (_) {}
+
+    try {
+        const rawM = localStorage.getItem(MULTI_STORAGE_KEY);
+        if (rawM) {
+            const dataM = JSON.parse(rawM);
+            if (Array.isArray(dataM.files) && dataM.files.length) {
+                projectFiles = dataM.files;
+                activeFilePath = dataM.activeFilePath || projectFiles[0].path;
+            }
+            if (dataM.mode === 'rust' || dataM.mode === 'multi' || dataM.mode === 'web') {
+                currentMode = dataM.mode;
+            }
+        }
+    } catch (_) {}
+
+    // Intentar recuperar permiso de carpeta anterior si sigue concedido
+    loadStoredDirHandle().then(async (h) => {
+        if (h) {
+            const ok = await ensureFolderPermission(h, false);
+            if (ok) {
+                dirHandle = h;
+            }
+        }
+        updateFolderUI();
+    });
 
     // ====== Aris Copiloto en Playground ======
     const pgPrompt = document.getElementById('aris-pg-prompt');
     const pgBtn = document.getElementById('aris-pg-generate');
+    const pgSkipBtn = document.getElementById('aris-pg-skip');
     const pgNote = document.getElementById('aris-pg-note');
 
-    let pgStreamToken = 0;
+    let streamApplyComplete = null;
 
     function switchPlaygroundTab(tabKey) {
-        const tab = document.querySelector(`.editor-tab[data-tab="${tabKey}"]`);
+        const tab = document.querySelector(`#web-editor-tabs .editor-tab[data-tab="${tabKey}"]`);
         if (tab) {
-            document.querySelectorAll('.editor-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('#web-editor-tabs .editor-tab').forEach(t => t.classList.remove('active'));
             tab.classList.add('active');
             Object.entries(editors).forEach(([key, el]) => {
                 if (key === tabKey) { el.hidden = false; el.classList.add('active'); }
@@ -305,69 +1069,140 @@ ${js}
 
     function streamCodeIntoEditors(data) {
         const myToken = ++pgStreamToken;
-        const stages = [
-            { key: 'html', label: 'HTML', text: typeof data.html === 'string' ? data.html : '' },
-            { key: 'css',  label: 'CSS',  text: typeof data.css === 'string' ? data.css : '' },
-            { key: 'js',   label: 'JS',   text: typeof data.js === 'string' ? data.js : '' },
-        ].filter(s => s.text.length > 0);
+        if (pgSkipBtn) pgSkipBtn.hidden = false;
 
-        editors.html.value = '';
-        editors.css.value = '';
-        editors.js.value = '';
+        if (currentMode === 'web') {
+            const stages = [
+                { key: 'html', label: 'HTML', text: typeof data.html === 'string' ? data.html : '' },
+                { key: 'css',  label: 'CSS',  text: typeof data.css === 'string' ? data.css : '' },
+                { key: 'js',   label: 'JS',   text: typeof data.js === 'string' ? data.js : '' },
+            ].filter(s => s.text.length > 0);
 
-        if (!stages.length) {
-            run();
-            return Promise.resolve();
+            streamApplyComplete = () => {
+                editors.html.value = typeof data.html === 'string' ? data.html : '';
+                editors.css.value  = typeof data.css === 'string' ? data.css : '';
+                editors.js.value   = typeof data.js === 'string' ? data.js : '';
+                pgStreamToken++;
+                if (pgSkipBtn) pgSkipBtn.hidden = true;
+                run();
+                writeProjectToDirHandle(false).catch(() => {});
+            };
+
+            editors.html.value = '';
+            editors.css.value = '';
+            editors.js.value = '';
+
+            if (!stages.length) {
+                if (pgSkipBtn) pgSkipBtn.hidden = true;
+                run();
+                return Promise.resolve();
+            }
+
+            let stageIdx = 0;
+            let charIdx = 0;
+            let lastPreviewAt = 0;
+            switchPlaygroundTab(stages[0].key);
+
+            return new Promise((resolve) => {
+                function tick(now) {
+                    if (myToken !== pgStreamToken) { resolve(); return; }
+                    if (stageIdx >= stages.length) {
+                        if (pgSkipBtn) pgSkipBtn.hidden = true;
+                        run();
+                        try {
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                                html: editors.html.value, css: editors.css.value, js: editors.js.value, ts: Date.now()
+                            }));
+                        } catch (_) {}
+                        writeProjectToDirHandle(false).catch(() => {});
+                        resolve();
+                        return;
+                    }
+                    const stage = stages[stageIdx];
+                    const el = editors[stage.key];
+                    const step = Math.max(10, Math.min(34, Math.ceil(stage.text.length / 85)));
+                    charIdx = Math.min(stage.text.length, charIdx + step);
+                    el.value = stage.text.slice(0, charIdx);
+                    el.scrollTop = el.scrollHeight;
+                    if (pgNote) {
+                        pgNote.hidden = false;
+                        pgNote.textContent = 'Aris está escribiendo ' + stage.label + ' en tiempo real…';
+                    }
+                    if (now - lastPreviewAt > 160 && stage.key !== 'js') {
+                        lastPreviewAt = now;
+                        run();
+                    }
+                    if (charIdx >= stage.text.length) {
+                        run();
+                        stageIdx++;
+                        charIdx = 0;
+                        if (stageIdx < stages.length) switchPlaygroundTab(stages[stageIdx].key);
+                    }
+                    requestAnimationFrame(tick);
+                }
+                requestAnimationFrame(tick);
+            });
         }
 
-        let stageIdx = 0;
+        // Modo Multi-Archivo (Rust / Proyecto Libre)
+        const targetFiles = Array.isArray(data.files) && data.files.length
+            ? data.files.map(f => ({ path: String(f.path), content: String(f.content || '') }))
+            : [{ path: 'src/main.rs', content: '// Generado por Aris\n' }];
+
+        streamApplyComplete = () => {
+            projectFiles = targetFiles.map(f => ({ path: f.path, content: f.content }));
+            activeFilePath = data.entry_file && projectFiles.some(f => f.path === data.entry_file)
+                ? data.entry_file
+                : projectFiles[0].path;
+            pgStreamToken++;
+            if (pgSkipBtn) pgSkipBtn.hidden = true;
+            renderMultiTabs();
+            saveMultiLocal();
+            writeProjectToDirHandle(false).catch(() => {});
+        };
+
+        projectFiles = targetFiles.map(f => ({ path: f.path, content: '' }));
+        let fIdx = 0;
         let charIdx = 0;
-        let lastPreviewAt = 0;
-        switchPlaygroundTab(stages[0].key);
+        activeFilePath = projectFiles[0].path;
+        renderMultiTabs();
 
         return new Promise((resolve) => {
-            function tick(now) {
-                if (myToken !== pgStreamToken) {
+            function tick() {
+                if (myToken !== pgStreamToken) { resolve(); return; }
+                if (fIdx >= targetFiles.length) {
+                    if (pgSkipBtn) pgSkipBtn.hidden = true;
+                    activeFilePath = data.entry_file && projectFiles.some(f => f.path === data.entry_file)
+                        ? data.entry_file
+                        : projectFiles[0].path;
+                    renderMultiTabs();
+                    saveMultiLocal();
+                    writeProjectToDirHandle(false).then((wrote) => {
+                        if (wrote) flashStatus('📂 Archivos escritos directo en "' + dirHandle.name + '"', 'success', 2500);
+                    }).catch(() => {});
                     resolve();
                     return;
                 }
-                if (stageIdx >= stages.length) {
-                    run();
-                    try {
-                        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                            html: editors.html.value,
-                            css: editors.css.value,
-                            js: editors.js.value,
-                        }));
-                    } catch (_) {}
-                    resolve();
-                    return;
+                const target = targetFiles[fIdx];
+                if (activeFilePath !== target.path) {
+                    activeFilePath = target.path;
+                    renderMultiTabs();
                 }
-
-                const stage = stages[stageIdx];
-                const el = editors[stage.key];
-                const step = Math.max(8, Math.min(28, Math.ceil(stage.text.length / 95)));
-                charIdx = Math.min(stage.text.length, charIdx + step);
-                el.value = stage.text.slice(0, charIdx);
-                el.scrollTop = el.scrollHeight;
-
+                const step = Math.max(12, Math.min(40, Math.ceil(target.content.length / 80)));
+                charIdx = Math.min(target.content.length, charIdx + step);
+                const partial = target.content.slice(0, charIdx);
+                projectFiles[fIdx].content = partial;
+                if (multiEditor) {
+                    multiEditor.value = partial;
+                    multiEditor.scrollTop = multiEditor.scrollHeight;
+                }
                 if (pgNote) {
                     pgNote.hidden = false;
-                    pgNote.textContent = 'Aris está escribiendo ' + stage.label + ' en tiempo real…';
+                    pgNote.textContent = 'Aris está escribiendo ' + target.path + ' en tiempo real…';
                 }
-
-                if (now - lastPreviewAt > 160 && stage.key !== 'js') {
-                    lastPreviewAt = now;
-                    run();
-                }
-
-                if (charIdx >= stage.text.length) {
-                    run();
-                    stageIdx++;
+                if (charIdx >= target.content.length) {
+                    fIdx++;
                     charIdx = 0;
-                    if (stageIdx < stages.length) {
-                        switchPlaygroundTab(stages[stageIdx].key);
-                    }
                 }
                 requestAnimationFrame(tick);
             }
@@ -375,21 +1210,39 @@ ${js}
         });
     }
 
-    async function generateWithAris(promptText) {
+    if (pgSkipBtn) {
+        pgSkipBtn.addEventListener('click', () => {
+            if (typeof streamApplyComplete === 'function') streamApplyComplete();
+        });
+    }
+
+    async function generateWithAris(promptText, compilerErrors) {
         const clean = (promptText || '').trim();
-        if (!clean || !pgBtn) return;
+        const errClean = (compilerErrors || '').trim();
+        if ((!clean && !errClean) || !pgBtn) return;
         pgStreamToken++;
         pgBtn.disabled = true;
         pgBtn.textContent = 'Generando...';
         if (pgNote) {
             pgNote.hidden = false;
-            pgNote.textContent = 'Aris está preparando el código…';
+            pgNote.textContent = errClean
+                ? 'Aris está analizando el error y corrigiendo el proyecto…'
+                : 'Aris está preparando el código…';
         }
         try {
+            const payload = {
+                prompt: clean,
+                mode: currentMode,
+                current_html: editors.html.value,
+                current_css: editors.css.value,
+                current_js: editors.js.value,
+                files: currentMode === 'web' ? [] : getCurrentFilesSnapshot(),
+                compiler_errors: errClean
+            };
             const res = await fetch('/api/aris/playground/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt: clean, current_html: editors.html.value, current_css: editors.css.value, current_js: editors.js.value })
+                body: JSON.stringify(payload)
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
@@ -408,26 +1261,69 @@ ${js}
     }
 
     if (pgBtn && pgPrompt) {
-        pgBtn.addEventListener('click', () => generateWithAris(pgPrompt.value));
+        pgBtn.addEventListener('click', () => generateWithAris(pgPrompt.value, ''));
         pgPrompt.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                generateWithAris(pgPrompt.value);
+                generateWithAris(pgPrompt.value, '');
             }
         });
         document.querySelectorAll('.aris-tpl-btn').forEach(btn => {
             btn.addEventListener('click', () => {
+                if (btn.dataset.mode && btn.dataset.mode !== currentMode) {
+                    currentMode = btn.dataset.mode;
+                    updateModeUI();
+                }
                 pgPrompt.value = btn.dataset.prompt || '';
-                generateWithAris(pgPrompt.value);
+                generateWithAris(pgPrompt.value, '');
             });
         });
     }
 
-    // Primera ejecución
-    setTimeout(run, 200);
+    const fixErrBtn = document.getElementById('btn-aris-fix-errors');
+    const errBox = document.getElementById('pg-compiler-errors');
+    if (fixErrBtn && errBox) {
+        fixErrBtn.addEventListener('click', () => {
+            const errs = errBox.value.trim();
+            if (!errs) {
+                flashStatus('Pega primero el error de compilación de cargo.', 'warning', 2200);
+                return;
+            }
+            generateWithAris(pgPrompt ? pgPrompt.value : '', errs);
+        });
+    }
+
+    updateModeUI();
+    updateFolderUI();
+    if (currentMode === 'web') setTimeout(run, 200);
 })();
 </script>
+
 <style>
+.playground-mode-switch {
+    display: inline-flex;
+    background: var(--negro-oscuro, #07040F);
+    border: 1px solid var(--obsidiana-borde, #241C38);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 4px;
+}
+.pg-mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--gris, #9ca3af);
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+}
+.pg-mode-btn:hover { color: #fff; background: rgba(255,255,255,0.05); }
+.pg-mode-btn.active {
+    background: rgba(224,163,8,0.18);
+    color: var(--dorado, #e0a308);
+}
 .playground-aris-bar {
     background: var(--obsidiana-claro, #0D0818);
     border: 1px solid var(--obsidiana-borde, #1E1830);
@@ -435,9 +1331,7 @@ ${js}
     padding: 10px 14px;
     margin-bottom: 10px;
 }
-.playground-aris-locked {
-    padding: 8px 14px;
-}
+.playground-aris-locked { padding: 8px 14px; }
 .playground-aris-head {
     display: flex;
     flex-wrap: wrap;
@@ -456,6 +1350,151 @@ ${js}
     display: flex;
     gap: 8px;
     align-items: center;
+}
+.pg-folder-badge {
+    font-size: 0.75rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.06);
+    color: var(--gris-claro, #cbd5e1);
+    border: 1px solid rgba(255,255,255,0.08);
+}
+.pg-folder-badge.connected {
+    background: rgba(0,255,136,0.12);
+    color: var(--verde, #34d399);
+    border-color: rgba(0,255,136,0.3);
+}
+.pg-multi-tabs-bar {
+    justify-content: space-between;
+    overflow-x: auto;
+}
+.pg-multi-tabs-list {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    min-width: 0;
+}
+.pg-file-tab-wrap {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 8px 8px 0 0;
+}
+.pg-file-del {
+    background: transparent;
+    border: none;
+    color: var(--gris, #9ca3af);
+    cursor: pointer;
+    padding: 4px 6px;
+    font-size: 0.85rem;
+}
+.pg-file-del:hover { color: var(--rojo, #ef4444); }
+.pg-multi-tab-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex-shrink: 0;
+    padding-bottom: 4px;
+}
+.pg-tab-tool {
+    margin-left: auto;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: var(--gris-claro, #e2e8f0);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+.pg-tab-tool:hover { background: rgba(255,255,255,0.12); }
+.pg-workspace-pane {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--negro, #06030C);
+}
+.pg-ws-card {
+    background: var(--obsidiana-claro, #0D0818);
+    border: 1px solid var(--obsidiana-borde, #1E1830);
+    border-radius: 10px;
+    padding: 12px;
+}
+.pg-ws-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.pg-ws-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.pg-pill {
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.07);
+    color: var(--gris-claro, #cbd5e1);
+}
+.pg-pill-ok { background: rgba(0,255,136,0.14); color: var(--verde, #34d399); }
+.pg-pill-warn { background: rgba(224,163,8,0.15); color: var(--dorado-claro, #facc15); }
+.pg-files-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+    max-height: 150px;
+    overflow-y: auto;
+}
+.pg-file-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid transparent;
+    color: var(--gris-claro, #e2e8f0);
+    cursor: pointer;
+    font-size: 0.82rem;
+    text-align: left;
+}
+.pg-file-row:hover { background: rgba(255,255,255,0.07); }
+.pg-file-row.active {
+    border-color: rgba(224,163,8,0.45);
+    background: rgba(224,163,8,0.1);
+}
+.pg-cmd-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.pg-cmd-row code {
+    background: #05020A;
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    color: var(--cian, #38bdf8);
+}
+.pg-err-input {
+    width: 100%;
+    margin-top: 8px;
+    background: #05020A;
+    color: #fca5a5;
+    border: 1px solid rgba(255,62,62,0.28);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-family: monospace;
+    font-size: 0.8rem;
+    resize: vertical;
 }
 </style>
 {% endblock %}

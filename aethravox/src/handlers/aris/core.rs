@@ -12,6 +12,7 @@ use axum::{
     Json,
 };
 use futures::StreamExt;
+use aethravox_core::PlaygroundFileDto;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -32,13 +33,20 @@ pub struct AnalyticsQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct PlaygroundGenPayload {
+    #[serde(default)]
     pub prompt: String,
+    #[serde(default)]
+    pub mode: String,
     #[serde(default)]
     pub current_html: String,
     #[serde(default)]
     pub current_css: String,
     #[serde(default)]
     pub current_js: String,
+    #[serde(default)]
+    pub files: Vec<PlaygroundFileDto>,
+    #[serde(default)]
+    pub compiler_errors: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +55,8 @@ pub struct PlaygroundGenResponse {
     pub html: String,
     pub css: String,
     pub js: String,
+    pub files: Vec<PlaygroundFileDto>,
+    pub entry_file: String,
     pub note: String,
     pub model: String,
     pub provider: String,
@@ -132,8 +142,7 @@ pub async fn api_playground_generate(
             .into_response();
     }
 
-    let prompt = payload.prompt.trim();
-    if prompt.is_empty() {
+    if payload.prompt.trim().is_empty() && payload.compiler_errors.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Describe qué quieres construir en Playground." })),
@@ -141,40 +150,76 @@ pub async fn api_playground_generate(
             .into_response();
     }
 
-    let (system_prompt, user_prompt) = build_playground_prompts(
-        prompt,
-        &payload.current_html,
-        &payload.current_css,
-        &payload.current_js,
-    );
+    let res = run_playground_generation(&state, &payload).await;
+    Json(res).into_response()
+}
 
-    match generate_single_completion(&state, &system_prompt, &user_prompt, "playground").await {
-        Ok((raw, _model, _provider)) => {
-            let (html, css, js, note) = parse_playground_output(&raw, prompt);
-            Json(PlaygroundGenResponse {
-                ok: true,
-                html,
-                css,
-                js,
-                note,
-                model: "Aris".to_string(),
-                provider: "Aris".to_string(),
-            })
-            .into_response()
+pub(crate) async fn run_playground_generation(
+    state: &AppState,
+    payload: &PlaygroundGenPayload,
+) -> PlaygroundGenResponse {
+    let eff_prompt = if payload.prompt.trim().is_empty() && !payload.compiler_errors.trim().is_empty() {
+        "Corrige todos los errores de compilación manteniendo la funcionalidad del proyecto."
+    } else {
+        payload.prompt.trim()
+    };
+    let mode = normalize_playground_mode(&payload.mode, &payload.files);
+
+    if mode == "web" {
+        let (system_prompt, user_prompt) = build_playground_prompts(
+            eff_prompt,
+            &payload.current_html,
+            &payload.current_css,
+            &payload.current_js,
+        );
+        let (html, css, js, note) = match generate_single_completion(state, &system_prompt, &user_prompt, "playground").await {
+            Ok((raw, _, _)) => parse_playground_output(&raw, eff_prompt),
+            Err(_) => fallback_playground_template(eff_prompt),
+        };
+        let mut files = Vec::new();
+        if !html.trim().is_empty() {
+            files.push(PlaygroundFileDto { path: "index.html".into(), content: html.clone() });
         }
-        Err(_) => {
-            let (html, css, js, note) = fallback_playground_template(prompt);
-            Json(PlaygroundGenResponse {
-                ok: true,
-                html,
-                css,
-                js,
-                note,
-                model: "Aris".to_string(),
-                provider: "Aris".to_string(),
-            })
-            .into_response()
+        if !css.trim().is_empty() {
+            files.push(PlaygroundFileDto { path: "styles.css".into(), content: css.clone() });
         }
+        if !js.trim().is_empty() {
+            files.push(PlaygroundFileDto { path: "app.js".into(), content: js.clone() });
+        }
+        return PlaygroundGenResponse {
+            ok: true,
+            html,
+            css,
+            js,
+            files,
+            entry_file: "index.html".into(),
+            note,
+            model: "Aris".into(),
+            provider: "Aris".into(),
+        };
+    }
+
+    let (system_prompt, user_prompt) = build_playground_project_prompts(
+        eff_prompt,
+        mode,
+        &payload.files,
+        &payload.compiler_errors,
+    );
+    let (files, entry_file, note) = match generate_single_completion(state, &system_prompt, &user_prompt, "playground").await {
+        Ok((raw, _, _)) => parse_playground_project_output(&raw, eff_prompt, mode, &payload.files),
+        Err(_) => fallback_playground_project(eff_prompt, mode),
+    };
+    let (html, css, js) = extract_web_preview_parts(&files);
+    PlaygroundGenResponse {
+        ok: true,
+        html,
+        css,
+        js,
+        files,
+        entry_file,
+        note,
+        model: "Aris".into(),
+        provider: "Aris".into(),
     }
 }
 
@@ -420,6 +465,359 @@ pub(crate) fn fallback_playground_template(prompt: &str) -> (String, String, Str
     let js = "let count = 0;\ndocument.getElementById('btn-action').addEventListener('click', () => {\n  count += 1;\n  document.getElementById('counter').textContent = `${count} ${count === 1 ? 'interacción' : 'interacciones'}`;\n});".to_string();
     let note = "Plantilla base generada por Aris.".to_string();
     (html, css, js, note)
+}
+
+pub(crate) fn normalize_playground_mode(mode: &str, files: &[PlaygroundFileDto]) -> &'static str {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "rust" | "cargo" => "rust",
+        "multi" | "files" | "project" | "libre" => "multi",
+        "web" | "html" => "web",
+        _ => {
+            if files.iter().any(|f| {
+                let p = f.path.to_ascii_lowercase();
+                p == "cargo.toml" || p.ends_with(".rs")
+            }) {
+                "rust"
+            } else if !files.is_empty() {
+                "multi"
+            } else {
+                "web"
+            }
+        }
+    }
+}
+
+pub(crate) fn sanitize_playground_rel_path(raw: &str) -> Option<String> {
+    let norm = raw.trim().replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in norm.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." || s.contains(':') || s.contains('\0') {
+            return None;
+        }
+        parts.push(s);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn format_files_context(files: &[PlaygroundFileDto]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used_chars = 0usize;
+    const MAX_TOTAL_CHARS: usize = 26_000;
+    for f in files {
+        let Some(clean_path) = sanitize_playground_rel_path(&f.path) else {
+            continue;
+        };
+        let snippet: String = if f.content.chars().count() > 6500 {
+            let head: String = f.content.chars().take(6500).collect();
+            format!("{head}\n// ... (truncado)")
+        } else {
+            f.content.clone()
+        };
+        let block = format!("--- FILE: {} ---\n{}\n\n", clean_path, snippet);
+        if used_chars + block.len() > MAX_TOTAL_CHARS {
+            break;
+        }
+        used_chars += block.len();
+        out.push_str(&block);
+    }
+    out
+}
+
+pub(crate) fn build_playground_project_prompts(
+    prompt: &str,
+    mode: &str,
+    current_files: &[PlaygroundFileDto],
+    compiler_errors: &str,
+) -> (String, String) {
+    let system_prompt = if mode == "rust" {
+        concat!(
+            "Eres Aris, arquitecta senior de Rust y Cargo en Aethravox Playground.\n",
+            "Tu misión es generar o actualizar proyectos Rust MULTI-ARCHIVO completos, bien organizados y que COMPILEN limpio con `cargo check` y `cargo run`.\n\n",
+            "Estándares obligatorios:\n",
+            "- Incluye siempre un `Cargo.toml` válido (`edition = \"2021\"`, nombre en snake_case minúsculas) y `src/main.rs`.\n",
+            "- Organiza el proyecto de forma modular en varios archivos (`src/main.rs`, `src/app.rs`, `src/engine.rs`, `src/models.rs`, `README.md`, etc.) cuando aporte claridad.\n",
+            "- Usa preferentemente la biblioteca estándar de Rust (`std`) para que compile rápido y sin depender de librerías pesadas o de sistema, SALVO que el usuario pida explícitamente una crate concreta.\n",
+            "- Prohibido dejar `todo!()`, `unimplemented!()` o stubs vacíos: implementa lógica real, interactiva y completa.\n",
+            "- Usa rutas relativas limpias (ej. `Cargo.toml`, `src/main.rs`, `src/game.rs`). Nunca uses `..` ni rutas absolutas.\n",
+            "- Si se te entregan errores de compilación (`cargo`), corrige TODOS los errores sin romper la estructura del proyecto.\n\n",
+            "Formato de salida OBLIGATORIO: responde ÚNICAMENTE con un objeto JSON válido (sin markdown ni texto fuera del JSON) con exactamente estas claves:\n",
+            "{\"entry_file\": \"src/main.rs\", \"files\": [{\"path\": \"Cargo.toml\", \"content\": \"...\"}, {\"path\": \"src/main.rs\", \"content\": \"...\"}], \"note\": \"Resumen breve en español\"}"
+        ).to_string()
+    } else {
+        concat!(
+            "Eres Aris, arquitecta senior de software multi-archivo en Aethravox Playground.\n",
+            "Tu misión es crear o mejorar proyectos completos en varios archivos en el lenguaje o stack que pida el usuario (Rust, HTML/CSS/JS modular, Python, JSON, etc.).\n\n",
+            "Estándares obligatorios:\n",
+            "- Devuelve la lista completa de archivos del proyecto con código funcional, limpio y sin placeholders ni `TODO`.\n",
+            "- Usa rutas relativas limpias (ej. `index.html`, `src/main.rs`, `src/styles.css`, `src/app.js`). Nunca uses `..` ni rutas absolutas.\n",
+            "- Si es un proyecto web con HTML/CSS/JS, usa referencias relativas limpias (`styles.css`, `app.js`) o autocontenidas para que la vista previa funcione al instante.\n",
+            "- Si el proyecto tiene archivos Rust y llegan errores de compilación, corrígelos todos.\n\n",
+            "Formato de salida OBLIGATORIO: responde ÚNICAMENTE con un objeto JSON válido (sin markdown ni texto fuera del JSON) con exactamente estas claves:\n",
+            "{\"entry_file\": \"ruta/archivo_principal\", \"files\": [{\"path\": \"archivo1\", \"content\": \"...\"}], \"note\": \"Resumen breve en español\"}"
+        ).to_string()
+    };
+
+    let files_ctx = format_files_context(current_files);
+    let err_trim = compiler_errors.trim();
+    let mut user_prompt = format!("Solicitud del usuario:\n{prompt}");
+    if !files_ctx.is_empty() {
+        user_prompt.push_str(&format!(
+            "\n\nArchivos actuales del proyecto (conserva, mejora o agrega archivos manteniendo coherencia):\n{files_ctx}"
+        ));
+    }
+    if !err_trim.is_empty() {
+        let err_snippet: String = err_trim.chars().take(6000).collect();
+        user_prompt.push_str(&format!(
+            "\n\nErrores del compilador a corregir:\n{err_snippet}"
+        ));
+    }
+
+    (system_prompt, user_prompt)
+}
+
+fn infer_fence_blocks(raw: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("```") {
+        let after = &rest[start + 3..];
+        let Some(nl) = after.find('\n') else {
+            break;
+        };
+        let lang = after[..nl].trim().to_ascii_lowercase();
+        let body_rest = &after[nl + 1..];
+        let Some(end) = body_rest.find("```") else {
+            break;
+        };
+        let body = body_rest[..end].trim().to_string();
+        if !body.is_empty() {
+            out.push((lang, body));
+        }
+        rest = &body_rest[end + 3..];
+    }
+    out
+}
+
+pub(crate) fn parse_playground_project_output(
+    raw: &str,
+    prompt: &str,
+    mode: &str,
+    _existing: &[PlaygroundFileDto],
+) -> (Vec<PlaygroundFileDto>, String, String) {
+    let trimmed = raw.trim();
+    let fenced_json = extract_code_fence(trimmed, "json");
+    let json_candidate = fenced_json.as_deref().or_else(|| {
+        if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+            if end > start {
+                Some(&trimmed[start..=end])
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    });
+
+    if let Some(candidate) = json_candidate {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(candidate) {
+            let mut files: Vec<PlaygroundFileDto> = Vec::new();
+            if let Some(arr) = val["files"].as_array() {
+                for item in arr {
+                    let Some(raw_path) = item["path"].as_str() else {
+                        continue;
+                    };
+                    let Some(clean_path) = sanitize_playground_rel_path(raw_path) else {
+                        continue;
+                    };
+                    let content = item["content"].as_str().unwrap_or("").to_string();
+                    if let Some(existing) = files.iter_mut().find(|f| f.path == clean_path) {
+                        existing.content = content;
+                    } else {
+                        files.push(PlaygroundFileDto { path: clean_path, content });
+                    }
+                }
+            }
+            // Fallback si el modelo devolvió formato web {html, css, js}
+            if files.is_empty() {
+                let h = val["html"].as_str().unwrap_or("").trim();
+                let c = val["css"].as_str().unwrap_or("").trim();
+                let j = val["js"].as_str().unwrap_or("").trim();
+                if !h.is_empty() || !c.is_empty() || !j.is_empty() {
+                    if !h.is_empty() {
+                        files.push(PlaygroundFileDto { path: "index.html".into(), content: h.into() });
+                    }
+                    if !c.is_empty() {
+                        files.push(PlaygroundFileDto { path: "styles.css".into(), content: c.into() });
+                    }
+                    if !j.is_empty() {
+                        files.push(PlaygroundFileDto { path: "app.js".into(), content: j.into() });
+                    }
+                }
+            }
+
+            if !files.is_empty() {
+                let entry_file = val["entry_file"]
+                    .as_str()
+                    .and_then(sanitize_playground_rel_path)
+                    .filter(|ep| files.iter().any(|f| f.path == *ep))
+                    .unwrap_or_else(|| files[0].path.clone());
+                let note = val["note"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Proyecto multi-archivo generado por Aris.")
+                    .to_string();
+                return (files, entry_file, note);
+            }
+        }
+    }
+
+    // Fallback: extraer bloques markdown (```toml, ```rust, ```html, etc.)
+    let blocks = infer_fence_blocks(raw);
+    if !blocks.is_empty() {
+        let mut files: Vec<PlaygroundFileDto> = Vec::new();
+        let mut rust_idx = 0usize;
+        for (lang, body) in blocks {
+            let first_line = body.lines().next().unwrap_or("").trim();
+            let hinted_path = first_line
+                .strip_prefix("//")
+                .or_else(|| first_line.strip_prefix('#'))
+                .map(|s| s.trim())
+                .and_then(|s| {
+                    if s.contains('.') && !s.contains(' ') && s.len() < 80 {
+                        sanitize_playground_rel_path(s)
+                    } else {
+                        None
+                    }
+                });
+
+            let path = hinted_path.unwrap_or_else(|| match lang.as_str() {
+                "toml" => "Cargo.toml".into(),
+                "rust" | "rs" => {
+                    rust_idx += 1;
+                    if rust_idx == 1 {
+                        "src/main.rs".into()
+                    } else {
+                        format!("src/mod_{}.rs", rust_idx)
+                    }
+                }
+                "html" => "index.html".into(),
+                "css" => "styles.css".into(),
+                "js" | "javascript" => "app.js".into(),
+                "python" | "py" => "main.py".into(),
+                "json" => "data.json".into(),
+                "md" | "markdown" => "README.md".into(),
+                _ => format!("archivo_{}.txt", files.len() + 1),
+            });
+
+            if let Some(existing) = files.iter_mut().find(|f| f.path == path) {
+                existing.content = body;
+            } else {
+                files.push(PlaygroundFileDto { path, content: body });
+            }
+        }
+        if !files.is_empty() {
+            if mode == "rust" && !files.iter().any(|f| f.path.eq_ignore_ascii_case("cargo.toml")) {
+                files.insert(
+                    0,
+                    PlaygroundFileDto {
+                        path: "Cargo.toml".into(),
+                        content: default_cargo_toml(),
+                    },
+                );
+            }
+            let entry = files
+                .iter()
+                .find(|f| f.path == "src/main.rs" || f.path == "index.html")
+                .map(|f| f.path.clone())
+                .unwrap_or_else(|| files[0].path.clone());
+            return (
+                files,
+                entry,
+                "Archivos extraídos por Aris.".into(),
+            );
+        }
+    }
+
+    fallback_playground_project(prompt, mode)
+}
+
+fn default_cargo_toml() -> String {
+    "[package]\nname = \"aethravox_playground\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n".to_string()
+}
+
+pub(crate) fn fallback_playground_project(
+    prompt: &str,
+    mode: &str,
+) -> (Vec<PlaygroundFileDto>, String, String) {
+    let safe_title: String = prompt
+        .chars()
+        .filter(|&c| c != '"' && c != '\\' && c != '\n' && c != '\r')
+        .take(64)
+        .collect();
+    let title = if safe_title.is_empty() {
+        "Proyecto Aethravox".to_string()
+    } else {
+        safe_title
+    };
+
+    if mode == "rust" {
+        let cargo = default_cargo_toml();
+        let app_rs = format!(
+            "pub struct ProjectInfo {{\n    pub title: &'static str,\n    pub items: Vec<String>,\n}}\n\npub fn build_demo() -> ProjectInfo {{\n    ProjectInfo {{\n        title: \"{}\",\n        items: vec![\n            \"Estructura modular lista en src/\".to_string(),\n            \"Compila 100% local con cargo run\".to_string(),\n        ],\n    }}\n}}\n",
+            title
+        );
+        let main_rs = "mod app;\n\nfn main() {\n    let info = app::build_demo();\n    println!(\"=== {} ===\", info.title);\n    for (idx, item) in info.items.iter().enumerate() {\n        println!(\"{}. {}\", idx + 1, item);\n    }\n}\n".to_string();
+        return (
+            vec![
+                PlaygroundFileDto { path: "Cargo.toml".into(), content: cargo },
+                PlaygroundFileDto { path: "src/main.rs".into(), content: main_rs },
+                PlaygroundFileDto { path: "src/app.rs".into(), content: app_rs },
+            ],
+            "src/main.rs".into(),
+            "Proyecto base Rust listo para compilar con cargo.".into(),
+        );
+    }
+
+    let (html, css, js, note) = fallback_playground_template(prompt);
+    (
+        vec![
+            PlaygroundFileDto { path: "index.html".into(), content: html },
+            PlaygroundFileDto { path: "styles.css".into(), content: css },
+            PlaygroundFileDto { path: "app.js".into(), content: js },
+        ],
+        "index.html".into(),
+        note,
+    )
+}
+
+pub(crate) fn extract_web_preview_parts(files: &[PlaygroundFileDto]) -> (String, String, String) {
+    let html = files
+        .iter()
+        .find(|f| f.path.eq_ignore_ascii_case("index.html"))
+        .or_else(|| files.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".html")))
+        .map(|f| f.content.clone())
+        .unwrap_or_default();
+    let css = files
+        .iter()
+        .find(|f| f.path.to_ascii_lowercase().ends_with(".css"))
+        .map(|f| f.content.clone())
+        .unwrap_or_default();
+    let js = files
+        .iter()
+        .find(|f| f.path.to_ascii_lowercase().ends_with(".js"))
+        .map(|f| f.content.clone())
+        .unwrap_or_default();
+    (html, css, js)
 }
 
 /// Detecta cuántos días solicita el usuario en su consulta de analítica.

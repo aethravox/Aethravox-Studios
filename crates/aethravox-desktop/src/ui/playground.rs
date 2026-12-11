@@ -1,7 +1,13 @@
-use aethravox_core::PlaygroundGenRequest;
+use aethravox_core::{PlaygroundFileDto, PlaygroundGenRequest};
 
 use crate::api::spawn_playground_generate;
 use crate::app::AethravoxApp;
+#[allow(unused_imports)]
+use crate::pg_workspace::{
+    default_rust_files, default_workspace_dir, desktop_compiler_supported, detect_cargo,
+    load_files_from_dir, open_folder_in_os, pick_folder_dialog, sanitize_rel_path,
+    save_files_to_dir, PlaygroundMode,
+};
 use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, secondary_button, Palette};
 
 fn advance_utf8_cursor(src: &str, cur: usize, step: usize) -> usize {
@@ -12,11 +18,64 @@ fn advance_utf8_cursor(src: &str, cur: usize, step: usize) -> usize {
     next
 }
 
+fn current_project_files(app: &AethravoxApp) -> Vec<PlaygroundFileDto> {
+    if app.pg_mode == PlaygroundMode::WebLive {
+        let mut out = Vec::new();
+        if !app.pg_html.trim().is_empty() {
+            out.push(PlaygroundFileDto {
+                path: "index.html".into(),
+                content: app.pg_html.clone(),
+            });
+        }
+        if !app.pg_css.trim().is_empty() {
+            out.push(PlaygroundFileDto {
+                path: "styles.css".into(),
+                content: app.pg_css.clone(),
+            });
+        }
+        if !app.pg_js.trim().is_empty() {
+            out.push(PlaygroundFileDto {
+                path: "app.js".into(),
+                content: app.pg_js.clone(),
+            });
+        }
+        out
+    } else {
+        app.pg_files.clone()
+    }
+}
+
+fn sync_to_granted_folder(app: &mut AethravoxApp, silent: bool) {
+    if !app.pg_folder_granted {
+        return;
+    }
+    let files = current_project_files(app);
+    match save_files_to_dir(&app.pg_workspace_dir, &files) {
+        Ok(n) => {
+            if !silent {
+                app.status_banner = Some(format!(
+                    "📂 {} archivos guardados en {}",
+                    n, app.pg_workspace_dir
+                ));
+            }
+        }
+        Err(e) => {
+            app.pg_error = Some(e);
+        }
+    }
+}
+
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     let mut generate = false;
+    let mut fix_errors_payload: Option<String> = None;
 
-    // Escritura progresiva en tiempo real (HTML -> CSS -> JS)
+    if desktop_compiler_supported() && !app.pg_cargo_checked {
+        app.pg_cargo_checked = true;
+        app.pg_cargo_status = detect_cargo();
+    }
+
+    // Escritura progresiva en tiempo real (WebLive: 1..=3, MultiFile/Rust: 10)
     if app.pg_stream_stage > 0 {
         match app.pg_stream_stage {
             1 => {
@@ -25,7 +84,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     app.pg_stream_stage = 2;
                     app.pg_stream_cursor = 0;
                 } else {
-                    let step = (app.pg_stream_html.len() / 80).clamp(10, 28);
+                    let step = (app.pg_stream_html.len() / 80).clamp(10, 32);
                     let next = advance_utf8_cursor(&app.pg_stream_html, app.pg_stream_cursor, step);
                     app.pg_html = app.pg_stream_html[..next].to_string();
                     app.pg_stream_cursor = next;
@@ -41,7 +100,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     app.pg_stream_stage = 3;
                     app.pg_stream_cursor = 0;
                 } else {
-                    let step = (app.pg_stream_css.len() / 80).clamp(10, 28);
+                    let step = (app.pg_stream_css.len() / 80).clamp(10, 32);
                     let next = advance_utf8_cursor(&app.pg_stream_css, app.pg_stream_cursor, step);
                     app.pg_css = app.pg_stream_css[..next].to_string();
                     app.pg_stream_cursor = next;
@@ -56,14 +115,59 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 if app.pg_stream_js.is_empty() {
                     app.pg_stream_stage = 0;
                     app.pg_stream_cursor = 0;
+                    if app.pg_auto_save_folder {
+                        sync_to_granted_folder(app, true);
+                    }
                 } else {
-                    let step = (app.pg_stream_js.len() / 80).clamp(10, 28);
+                    let step = (app.pg_stream_js.len() / 80).clamp(10, 32);
                     let next = advance_utf8_cursor(&app.pg_stream_js, app.pg_stream_cursor, step);
                     app.pg_js = app.pg_stream_js[..next].to_string();
                     app.pg_stream_cursor = next;
                     if next >= app.pg_stream_js.len() {
                         app.pg_stream_stage = 0;
                         app.pg_stream_cursor = 0;
+                        if app.pg_auto_save_folder {
+                            sync_to_granted_folder(app, true);
+                        }
+                    }
+                }
+            }
+            10 => {
+                if app.pg_stream_file_idx >= app.pg_stream_files.len() {
+                    app.pg_stream_stage = 0;
+                    app.pg_stream_cursor = 0;
+                    if app.pg_auto_save_folder {
+                        sync_to_granted_folder(app, false);
+                    }
+                } else {
+                    let idx = app.pg_stream_file_idx;
+                    app.pg_active_file = idx;
+                    let target_len = app.pg_stream_files[idx].content.len();
+                    if target_len == 0 {
+                        app.pg_stream_file_idx += 1;
+                        app.pg_stream_cursor = 0;
+                    } else {
+                        let step = (target_len / 75).clamp(12, 38);
+                        let next = advance_utf8_cursor(
+                            &app.pg_stream_files[idx].content,
+                            app.pg_stream_cursor,
+                            step,
+                        );
+                        if let Some(dest) = app.pg_files.get_mut(idx) {
+                            dest.content = app.pg_stream_files[idx].content[..next].to_string();
+                        }
+                        app.pg_stream_cursor = next;
+                        if next >= target_len {
+                            app.pg_stream_file_idx += 1;
+                            app.pg_stream_cursor = 0;
+                            if app.pg_stream_file_idx >= app.pg_stream_files.len() {
+                                app.pg_stream_stage = 0;
+                                app.pg_stream_cursor = 0;
+                                if app.pg_auto_save_folder {
+                                    sync_to_granted_folder(app, false);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -77,109 +181,225 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         }
     }
 
+    // Cabecera y selector de modo
     card_frame(p).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Playground");
-            badge_pill(
-                ui,
-                "HTML · CSS · JS",
-                p.accent_secondary.gamma_multiply(0.16),
-                p.accent_secondary,
-            );
-            if secondary_button(ui, p, "Plantilla Neón").clicked() {
-                app.pg_stream_stage = 0;
-                app.pg_html = "<div class=\"card\">\n  <h1>Aethravox Lab</h1>\n  <p>Prototipo rápido en vivo.</p>\n  <button id=\"btn\">Pulsar</button>\n</div>".into();
-                app.pg_css = "body { background:#06030c; color:#f8f8fc; font-family:sans-serif; display:grid; place-items:center; min-height:100vh; }\n.card { padding:24px 32px; border:1px solid #e0a308; border-radius:14px; background:#0d0818; text-align:center; }\nbutton { background:#e0a308; color:#0c0a12; border:none; padding:10px 18px; border-radius:8px; font-weight:bold; cursor:pointer; }".into();
-                app.pg_js = "document.getElementById('btn').onclick = () => alert('¡Hola desde Playground!');".into();
-            }
-            if secondary_button(ui, p, "Copiar HTML completo").clicked() {
-                let full_doc = format!(
-                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
-                    app.pg_css, app.pg_html, app.pg_js
-                );
-                ctx.copy_text(full_doc);
-                app.status_banner = Some("HTML completo copiado al portapapeles.".into());
-            }
-            if primary_button(ui, p, "▶ Vista previa en vivo").clicked() {
-                let full_doc = format!(
-                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
-                    app.pg_css, app.pg_html, app.pg_js
-                );
-                #[cfg(target_arch = "wasm32")]
+            for mode in [
+                PlaygroundMode::WebLive,
+                PlaygroundMode::RustProject,
+                PlaygroundMode::MultiFile,
+            ] {
+                if ui
+                    .selectable_label(app.pg_mode == mode, mode.label())
+                    .clicked()
                 {
-                    crate::wasm_embed::open_srcdoc("Playground", &full_doc);
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let encoded = encode_data_url(&full_doc);
-                    ctx.open_url(egui::OpenUrl::new_tab(encoded));
+                    app.pg_mode = mode;
+                    app.pg_stream_stage = 0;
+                    app.pg_error = None;
                 }
             }
-            #[cfg(target_arch = "wasm32")]
-            if secondary_button(ui, p, "↗ Nueva pestaña").clicked() {
-                let full_doc = format!(
-                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
-                    app.pg_css, app.pg_html, app.pg_js
-                );
-                let encoded = encode_data_url(&full_doc);
-                ctx.open_url(egui::OpenUrl::new_tab(encoded));
+
+            if app.pg_mode == PlaygroundMode::WebLive {
+                if secondary_button(ui, p, "Plantilla Neón").clicked() {
+                    app.pg_stream_stage = 0;
+                    app.pg_html = "<div class=\"card\">\n  <h1>Aethravox Lab</h1>\n  <p>Prototipo rápido en vivo.</p>\n  <button id=\"btn\">Pulsar</button>\n</div>".into();
+                    app.pg_css = "body { background:#06030c; color:#f8f8fc; font-family:sans-serif; display:grid; place-items:center; min-height:100vh; }\n.card { padding:24px 32px; border:1px solid #e0a308; border-radius:14px; background:#0d0818; text-align:center; }\nbutton { background:#e0a308; color:#0c0a12; border:none; padding:10px 18px; border-radius:8px; font-weight:bold; cursor:pointer; }".into();
+                    app.pg_js = "document.getElementById('btn').onclick = () => alert('¡Hola desde Playground!');".into();
+                }
+                if secondary_button(ui, p, "Copiar HTML").clicked() {
+                    let full_doc = format!(
+                        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
+                        app.pg_css, app.pg_html, app.pg_js
+                    );
+                    ctx.copy_text(full_doc);
+                    app.status_banner = Some("HTML completo copiado al portapapeles.".into());
+                }
+                if primary_button(ui, p, "▶ Vista previa en vivo").clicked() {
+                    let full_doc = format!(
+                        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
+                        app.pg_css, app.pg_html, app.pg_js
+                    );
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        crate::wasm_embed::open_srcdoc("Playground", &full_doc);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let encoded = encode_data_url(&full_doc);
+                        ctx.open_url(egui::OpenUrl::new_tab(encoded));
+                    }
+                }
+            } else {
+                if secondary_button(ui, p, "Plantilla Rust base").clicked() {
+                    app.pg_stream_stage = 0;
+                    app.pg_files = default_rust_files();
+                    app.pg_active_file = 1;
+                }
+                if let Some(cur) = app.pg_files.get(app.pg_active_file) {
+                    if secondary_button(ui, p, "📋 Copiar archivo").clicked() {
+                        ctx.copy_text(cur.content.clone());
+                        app.status_banner = Some(format!("{} copiado.", cur.path));
+                    }
+                }
             }
         });
 
-        ui.add_space(8.0);
-
-        // Barra copiloto Aris
-        elevated_frame(p).show(ui, |ui| {
+        // Carpeta con permiso explícito para Aris (PC / Android)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Aris Copilot:").strong().color(p.accent_primary));
-                let enter = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut app.pg_prompt)
-                            .margin(egui::Margin::symmetric(10.0, 7.0))
-                            .desired_width((ui.available_width() - 180.0).max(120.0))
-                            .hint_text("Describe qué quieres generar en HTML/CSS/JS…"),
-                    )
-                    .lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let btn_txt = if app.pg_busy {
-                    "Generando…"
+                if app.pg_folder_granted {
+                    badge_pill(
+                        ui,
+                        "📂 Carpeta autorizada",
+                        p.success.gamma_multiply(0.16),
+                        p.success,
+                    );
                 } else {
-                    "Generar con Aris"
-                };
-                if (primary_button(ui, p, btn_txt).clicked() || enter) && !app.pg_busy {
-                    generate = true;
+                    badge_pill(
+                        ui,
+                        "🔒 Sin permiso de carpeta",
+                        p.accent_secondary.gamma_multiply(0.16),
+                        p.accent_secondary,
+                    );
                 }
-                if app.pg_stream_stage > 0 && secondary_button(ui, p, "Completar").clicked() {
+
+                if app.pg_workspace_dir.trim().is_empty() {
+                    app.pg_workspace_dir = default_workspace_dir();
+                }
+
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.pg_workspace_dir)
+                        .desired_width((ui.available_width() - 420.0).max(160.0))
+                        .hint_text("Ruta de la carpeta del proyecto…"),
+                );
+
+                if desktop_compiler_supported() && secondary_button(ui, p, "📂 Elegir carpeta").clicked() {
+                    if let Some(picked) = pick_folder_dialog(&app.pg_workspace_dir) {
+                        app.pg_workspace_dir = picked;
+                        app.pg_folder_granted = true;
+                        sync_to_granted_folder(app, false);
+                    }
+                }
+
+                let grant_label = if app.pg_folder_granted {
+                    "💾 Guardar en carpeta"
+                } else {
+                    "✔ Dar permiso y guardar aquí"
+                };
+                if primary_button(ui, p, grant_label).clicked() {
+                    app.pg_folder_granted = true;
+                    sync_to_granted_folder(app, false);
+                }
+
+                if secondary_button(ui, p, "📥 Cargar").clicked() {
+                    match load_files_from_dir(&app.pg_workspace_dir) {
+                        Ok(loaded) => {
+                            app.pg_folder_granted = true;
+                            if loaded.iter().any(|f| f.path == "Cargo.toml" || f.path.ends_with(".rs")) {
+                                app.pg_mode = PlaygroundMode::RustProject;
+                            } else {
+                                app.pg_mode = PlaygroundMode::MultiFile;
+                            }
+                            app.pg_files = loaded;
+                            app.pg_active_file = 0;
+                            app.pg_error = None;
+                            app.status_banner = Some("Proyecto cargado desde la carpeta.".into());
+                        }
+                        Err(e) => {
+                            app.pg_error = Some(e);
+                        }
+                    }
+                }
+
+                if desktop_compiler_supported() && secondary_button(ui, p, "📁 Abrir").clicked() {
+                    open_folder_in_os(&app.pg_workspace_dir);
+                }
+
+                ui.checkbox(&mut app.pg_auto_save_folder, "Auto-guardar al generar");
+            });
+        }
+    });
+
+    ui.add_space(8.0);
+
+    // Barra copiloto Aris
+    elevated_frame(p).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Aris Copilot:").strong().color(p.accent_primary));
+            let hint = match app.pg_mode {
+                PlaygroundMode::WebLive => "Describe qué quieres generar en HTML/CSS/JS…",
+                PlaygroundMode::RustProject => "Describe tu proyecto Rust multi-archivo (Cargo.toml + src/)…",
+                PlaygroundMode::MultiFile => "Describe cualquier proyecto multi-archivo…",
+            };
+            let enter = ui
+                .add(
+                    egui::TextEdit::singleline(&mut app.pg_prompt)
+                        .margin(egui::Margin::symmetric(10.0, 7.0))
+                        .desired_width((ui.available_width() - 210.0).max(120.0))
+                        .hint_text(hint),
+                )
+                .lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+            let btn_txt = if app.pg_busy {
+                "Generando…"
+            } else {
+                "Generar con Aris"
+            };
+            if (primary_button(ui, p, btn_txt).clicked() || enter) && !app.pg_busy {
+                generate = true;
+            }
+            if app.pg_stream_stage > 0 && secondary_button(ui, p, "Completar").clicked() {
+                if app.pg_stream_stage == 10 {
+                    app.pg_files = app.pg_stream_files.clone();
+                } else {
                     app.pg_html = app.pg_stream_html.clone();
                     app.pg_css = app.pg_stream_css.clone();
                     app.pg_js = app.pg_stream_js.clone();
-                    app.pg_stream_stage = 0;
-                    app.pg_stream_cursor = 0;
                 }
-            });
-            if app.pg_stream_stage > 0 {
-                let lang = match app.pg_stream_stage {
-                    1 => "HTML",
-                    2 => "CSS",
-                    _ => "JavaScript",
-                };
-                ui.label(
-                    egui::RichText::new(format!("Aris está escribiendo {lang} en tiempo real…"))
-                        .small()
-                        .italics()
-                        .color(p.accent_primary),
-                );
-            } else if !app.pg_note.is_empty() {
-                ui.label(egui::RichText::new(&app.pg_note).small().color(p.success));
-            }
-            if let Some(err) = &app.pg_error {
-                ui.label(egui::RichText::new(err).small().color(p.danger));
+                app.pg_stream_stage = 0;
+                app.pg_stream_cursor = 0;
+                if app.pg_auto_save_folder {
+                    sync_to_granted_folder(app, false);
+                }
             }
         });
 
-        ui.add_space(10.0);
+        if app.pg_stream_stage > 0 {
+            let label = if app.pg_stream_stage == 10 {
+                app.pg_stream_files
+                    .get(app.pg_stream_file_idx)
+                    .map(|f| f.path.as_str())
+                    .unwrap_or("archivo")
+                    .to_string()
+            } else {
+                match app.pg_stream_stage {
+                    1 => "HTML".into(),
+                    2 => "CSS".into(),
+                    _ => "JavaScript".into(),
+                }
+            };
+            ui.label(
+                egui::RichText::new(format!("Aris está escribiendo {label} en tiempo real…"))
+                    .small()
+                    .italics()
+                    .color(p.accent_primary),
+            );
+        } else if !app.pg_note.is_empty() {
+            ui.label(egui::RichText::new(&app.pg_note).small().color(p.success));
+        }
+        if let Some(err) = &app.pg_error {
+            ui.label(egui::RichText::new(err).small().color(p.danger));
+        }
+    });
 
-        // Tabs HTML / CSS / JS
+    ui.add_space(8.0);
+
+    // Editor
+    if app.pg_mode == PlaygroundMode::WebLive {
         ui.horizontal(|ui| {
             for (idx, label) in [(0usize, "HTML"), (1, "CSS"), (2, "JavaScript")] {
                 if ui.selectable_label(app.pg_tab == idx, label).clicked() {
@@ -191,7 +411,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
         let code_h = (ui.available_height() - 16.0).max(220.0);
         egui::ScrollArea::vertical()
-            .id_salt("pg_editor")
+            .id_salt("pg_editor_web")
             .auto_shrink([false, false])
             .max_height(code_h)
             .show(ui, |ui| {
@@ -207,23 +427,256 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         .desired_rows(22),
                 );
             });
-    });
+    } else {
+        // Pestañas multi-archivo
+        ui.horizontal_wrapped(|ui| {
+            let mut remove_idx: Option<usize> = None;
+            let total_files = app.pg_files.len();
+            for (idx, file) in app.pg_files.iter().enumerate() {
+                if ui
+                    .selectable_label(app.pg_active_file == idx, &file.path)
+                    .clicked()
+                {
+                    app.pg_active_file = idx;
+                }
+                if total_files > 1 && ui.small_button("×").clicked() {
+                    remove_idx = Some(idx);
+                }
+            }
+            if let Some(idx) = remove_idx {
+                app.pg_files.remove(idx);
+                if app.pg_active_file >= app.pg_files.len() {
+                    app.pg_active_file = app.pg_files.len().saturating_sub(1);
+                }
+            }
+
+            ui.separator();
+            ui.add(
+                egui::TextEdit::singleline(&mut app.pg_new_file_name)
+                    .desired_width(130.0)
+                    .hint_text("src/modulo.rs"),
+            );
+            if secondary_button(ui, p, "+ Archivo").clicked() {
+                if let Some(clean) = sanitize_rel_path(&app.pg_new_file_name) {
+                    if let Some(pos) = app.pg_files.iter().position(|f| f.path == clean) {
+                        app.pg_active_file = pos;
+                    } else {
+                        app.pg_files.push(PlaygroundFileDto {
+                            path: clean,
+                            content: String::new(),
+                        });
+                        app.pg_active_file = app.pg_files.len() - 1;
+                    }
+                }
+            }
+        });
+        ui.separator();
+
+        let show_console = desktop_compiler_supported();
+        let editor_h = if show_console {
+            (ui.available_height() * 0.54).max(180.0)
+        } else {
+            (ui.available_height() - 130.0).max(200.0)
+        };
+
+        egui::ScrollArea::vertical()
+            .id_salt("pg_editor_multi")
+            .auto_shrink([false, false])
+            .max_height(editor_h)
+            .show(ui, |ui| {
+                if let Some(file) = app.pg_files.get_mut(app.pg_active_file) {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut file.content)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(16),
+                    );
+                }
+            });
+
+        // Consola de Compilación Local (PC Desktop)
+        if show_console {
+            ui.add_space(8.0);
+            card_frame(p).show(ui, |ui| {
+                let running = app.pg_runner.is_running();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("⚙ Compilador Rust Local").strong());
+                    if app.pg_cargo_status.available {
+                        badge_pill(
+                            ui,
+                            &app.pg_cargo_status.version,
+                            p.success.gamma_multiply(0.16),
+                            p.success,
+                        );
+                    } else {
+                        badge_pill(
+                            ui,
+                            "Rust no detectado",
+                            p.danger.gamma_multiply(0.16),
+                            p.danger,
+                        );
+                        if !running && primary_button(ui, p, "⬇ Instalar Rustup").clicked() {
+                            app.pg_runner.install_rustup(ctx.clone());
+                        }
+                        if secondary_button(ui, p, "🔄 Detectar Cargo").clicked() {
+                            app.pg_cargo_status = detect_cargo();
+                        }
+                    }
+
+                    if app.pg_cargo_status.available && !running {
+                        for (label, cmd) in [
+                            ("⚙ Check", "check"),
+                            ("🔨 Build", "build"),
+                            ("▶ Run", "run"),
+                        ] {
+                            if primary_button(ui, p, label).clicked() {
+                                app.pg_folder_granted = true;
+                                sync_to_granted_folder(app, true);
+                                app.pg_runner.run_cargo(
+                                    ctx.clone(),
+                                    app.pg_cargo_status.cargo_bin.clone(),
+                                    app.pg_workspace_dir.clone(),
+                                    cmd,
+                                );
+                            }
+                        }
+                    }
+                    if running && secondary_button(ui, p, "⏹ Detener").clicked() {
+                        app.pg_runner.stop();
+                    }
+                    if secondary_button(ui, p, "🧹 Limpiar").clicked() {
+                        app.pg_runner.clear();
+                    }
+                    if let Some(code) = app.pg_runner.last_exit_code() {
+                        if code != 0 && !running && !app.pg_busy {
+                            if primary_button(ui, p, "🔧 Aris: Corregir errores").clicked() {
+                                fix_errors_payload = Some(app.pg_runner.log_text());
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                let mut log_text = app.pg_runner.log_text();
+                if log_text.is_empty() {
+                    log_text = "Listo. Pulsa Check, Build o Run para compilar con tu propia PC.".into();
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("pg_cargo_console")
+                    .stick_to_bottom(true)
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut log_text)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .interactive(false),
+                        );
+                    });
+            });
+        } else {
+            // Android / Móvil: guardado local directo + extra opcional Termux sin estorbar
+            #[cfg(target_os = "android")]
+            card_frame(p).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new("📱 Almacenamiento local listo.")
+                            .small()
+                            .color(p.text_muted),
+                    );
+                    if secondary_button(ui, p, "Compilar con Termux (opcional)").clicked() {
+                        app.pg_show_termux_help = !app.pg_show_termux_help;
+                    }
+                });
+                if app.pg_show_termux_help {
+                    ui.add_space(4.0);
+                    let cmd = format!("cd \"{}\" && cargo run", app.pg_workspace_dir);
+                    ui.label(
+                        egui::RichText::new(
+                            "Opcional: si tienes Termux con `pkg install rust`, copia este comando tras guardar el proyecto:"
+                        )
+                        .small(),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.code(&cmd);
+                        if secondary_button(ui, p, "📋 Copiar comando").clicked() {
+                            ctx.copy_text(cmd);
+                            app.status_banner = Some("Comando para Termux copiado.".into());
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    if let Some(errs) = fix_errors_payload {
+        if !app.offline_mode && app.token.is_some() {
+            app.pg_busy = true;
+            app.pg_error = None;
+            app.pg_stream_stage = 0;
+            spawn_playground_generate(
+                &app.rt,
+                app.tx.clone(),
+                ctx,
+                app.server_url.clone(),
+                app.token.clone(),
+                PlaygroundGenRequest {
+                    prompt: if app.pg_prompt.trim().is_empty() {
+                        "Corrige los errores de compilación actuales.".into()
+                    } else {
+                        app.pg_prompt.trim().to_string()
+                    },
+                    mode: app.pg_mode.as_api_str().into(),
+                    current_html: app.pg_html.clone(),
+                    current_css: app.pg_css.clone(),
+                    current_js: app.pg_js.clone(),
+                    files: app.pg_files.clone(),
+                    compiler_errors: errs,
+                },
+            );
+        } else {
+            app.pg_error = Some("Conéctate al servidor para que Aris corrija los errores.".into());
+        }
+        return;
+    }
 
     if generate && !app.pg_prompt.trim().is_empty() {
         let prompt = app.pg_prompt.trim().to_string();
         if app.offline_mode || app.token.is_none() {
-            app.pg_html.clear();
-            app.pg_css.clear();
-            app.pg_js.clear();
-            app.pg_stream_html = format!(
-                "<div class=\"demo\">\n  <h2>{}</h2>\n  <p>Generado con Aris en vivo. Conecta el servidor para generación completa.</p>\n</div>",
-                prompt
-            );
-            app.pg_stream_css = "body { background:#06030c; color:#f8f8fc; font-family:sans-serif; padding:32px; }\n.demo { padding:20px; border:1px solid #e0a308; border-radius:12px; background:#0d0818; }".into();
-            app.pg_stream_js = "console.log('Aris Playground listo');".into();
-            app.pg_stream_stage = 1;
-            app.pg_stream_cursor = 0;
-            app.pg_tab = 0;
+            if app.pg_mode == PlaygroundMode::WebLive {
+                app.pg_html.clear();
+                app.pg_css.clear();
+                app.pg_js.clear();
+                app.pg_stream_html = format!(
+                    "<div class=\"demo\">\n  <h2>{}</h2>\n  <p>Generado con Aris en vivo. Conecta el servidor para generación completa.</p>\n</div>",
+                    prompt
+                );
+                app.pg_stream_css = "body { background:#06030c; color:#f8f8fc; font-family:sans-serif; padding:32px; }\n.demo { padding:20px; border:1px solid #e0a308; border-radius:12px; background:#0d0818; }".into();
+                app.pg_stream_js = "console.log('Aris Playground listo');".into();
+                app.pg_stream_stage = 1;
+                app.pg_stream_cursor = 0;
+                app.pg_tab = 0;
+            } else {
+                let mut demo = default_rust_files();
+                if let Some(m) = demo.iter_mut().find(|f| f.path == "src/app.rs") {
+                    m.content = format!(
+                        "pub fn run() {{\n    println!(\"Proyecto: {}\");\n}}\n",
+                        prompt.replace('"', "'")
+                    );
+                }
+                app.pg_files = demo
+                    .iter()
+                    .map(|f| PlaygroundFileDto {
+                        path: f.path.clone(),
+                        content: String::new(),
+                    })
+                    .collect();
+                app.pg_stream_files = demo;
+                app.pg_stream_file_idx = 0;
+                app.pg_stream_cursor = 0;
+                app.pg_stream_stage = 10;
+                app.pg_active_file = 0;
+            }
             app.pg_note = "Plantilla generada · Aris".into();
             ctx.request_repaint();
         } else {
@@ -238,15 +691,23 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 app.token.clone(),
                 PlaygroundGenRequest {
                     prompt,
+                    mode: app.pg_mode.as_api_str().into(),
                     current_html: app.pg_html.clone(),
                     current_css: app.pg_css.clone(),
                     current_js: app.pg_js.clone(),
+                    files: if app.pg_mode == PlaygroundMode::WebLive {
+                        Vec::new()
+                    } else {
+                        app.pg_files.clone()
+                    },
+                    compiler_errors: String::new(),
                 },
             );
         }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_data_url(html: &str) -> String {
     let mut out = String::from("data:text/html;charset=utf-8,");
     for b in html.as_bytes() {

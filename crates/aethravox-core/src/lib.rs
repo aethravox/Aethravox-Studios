@@ -557,21 +557,41 @@ pub struct VideoReactRequest {
 
 // ===================== Playground =====================
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlaygroundFileDto {
+    pub path: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaygroundGenRequest {
     pub prompt: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
     pub current_html: String,
     #[serde(default)]
     pub current_css: String,
     #[serde(default)]
     pub current_js: String,
+    #[serde(default)]
+    pub files: Vec<PlaygroundFileDto>,
+    #[serde(default)]
+    pub compiler_errors: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaygroundGenResult {
+    #[serde(default)]
     pub html: String,
+    #[serde(default)]
     pub css: String,
+    #[serde(default)]
     pub js: String,
+    #[serde(default)]
+    pub files: Vec<PlaygroundFileDto>,
+    #[serde(default)]
+    pub entry_file: String,
     pub note: String,
     pub model: String,
     pub provider: String,

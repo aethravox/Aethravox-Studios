@@ -3,7 +3,7 @@ use aethravox_core::{
     AdminTitlesPayload, AexosProfileDto,
     ArisChatDto, ArisCreditsDto, ArisMessageDto, ArisMode, ChatConversationDto, ChatGroupManageDto,
     ChatMessageDto, ChatMessageInfoDto, ColorMode, CommunityDetailDto, CommunityDto, DeviceProfile,
-    DocumentDto, DownloadPlatformDto, EmailsPayload, FriendsPayload, HubPayload, LinkCodeDto,
+    DocumentDto, DownloadPlatformDto, EmailsPayload, FriendsPayload, HubPayload, LinkCodeDto, PlaygroundFileDto,
     ProfilePayload, PublicProfileDto, SystemConfigDto, ThemeKind, TicketDetailDto, TicketDto,
     UserIpHistoryDto, UserSearchDto, VideoDto, WebAppDto, ZLibAccountPayload, ZLibCreateTokenResponse, ZLibFileInput, ZLibPackageDetailDto, ZLibPackageDto,
 };
@@ -29,6 +29,9 @@ use crate::api::{
 use crate::theme::{
     apply_theme_for_device, avatar_badge, badge_pill, parse_hex_color, primary_button,
     secondary_button, Palette,
+};
+use crate::pg_workspace::{
+    default_rust_files, default_workspace_dir, CargoStatus, CommandRunnerHandle, PlaygroundMode,
 };
 use crate::ui;
 
@@ -238,10 +241,21 @@ pub struct AethravoxApp {
     pub aextube_up_dropped_bytes: Option<Vec<u8>>,
 
     // Playground state
+    pub pg_mode: PlaygroundMode,
     pub pg_tab: usize,
     pub pg_html: String,
     pub pg_css: String,
     pub pg_js: String,
+    pub pg_files: Vec<PlaygroundFileDto>,
+    pub pg_active_file: usize,
+    pub pg_new_file_name: String,
+    pub pg_workspace_dir: String,
+    pub pg_folder_granted: bool,
+    pub pg_auto_save_folder: bool,
+    pub pg_cargo_checked: bool,
+    pub pg_cargo_status: CargoStatus,
+    pub pg_runner: CommandRunnerHandle,
+    pub pg_show_termux_help: bool,
     pub pg_prompt: String,
     pub pg_note: String,
     pub pg_busy: bool,
@@ -251,6 +265,8 @@ pub struct AethravoxApp {
     pub pg_stream_js: String,
     pub pg_stream_stage: u8,
     pub pg_stream_cursor: usize,
+    pub pg_stream_files: Vec<PlaygroundFileDto>,
+    pub pg_stream_file_idx: usize,
 
     // aexOS state
     pub aexos_profiles: Vec<AexosProfileDto>,
@@ -653,10 +669,21 @@ impl AethravoxApp {
             aextube_up_busy: false,
             aextube_up_dropped_name: None,
             aextube_up_dropped_bytes: None,
+            pg_mode: PlaygroundMode::WebLive,
             pg_tab: 0,
             pg_html: "<div class=\"hero\">\n  <h1>Hola Aethravox</h1>\n  <p>Edita este HTML, CSS o JS y ábrelo en vivo.</p>\n</div>".into(),
             pg_css: "body { background:#06030c; color:#f8f8fc; font-family:sans-serif; padding:40px; }\nh1 { color:#e0a308; }".into(),
             pg_js: "console.log('Playground listo');".into(),
+            pg_files: default_rust_files(),
+            pg_active_file: 1,
+            pg_new_file_name: "src/nuevo.rs".into(),
+            pg_workspace_dir: default_workspace_dir(),
+            pg_folder_granted: false,
+            pg_auto_save_folder: true,
+            pg_cargo_checked: false,
+            pg_cargo_status: CargoStatus::default(),
+            pg_runner: CommandRunnerHandle::default(),
+            pg_show_termux_help: false,
             pg_prompt: String::new(),
             pg_note: String::new(),
             pg_busy: false,
@@ -666,6 +693,8 @@ impl AethravoxApp {
             pg_stream_js: String::new(),
             pg_stream_stage: 0,
             pg_stream_cursor: 0,
+            pg_stream_files: Vec::new(),
+            pg_stream_file_idx: 0,
             aexos_profiles: demo_aexos_profiles("Aethravox"),
             aexos_active_user_id: 1,
             aexos_link_open: false,
@@ -2040,15 +2069,39 @@ impl AethravoxApp {
                 ApiEvent::PlaygroundGenOk(res) => {
                     self.pg_busy = false;
                     self.pg_error = None;
-                    self.pg_html.clear();
-                    self.pg_css.clear();
-                    self.pg_js.clear();
-                    self.pg_stream_html = res.html;
-                    self.pg_stream_css = res.css;
-                    self.pg_stream_js = res.js;
-                    self.pg_stream_stage = 1;
-                    self.pg_stream_cursor = 0;
-                    self.pg_tab = 0;
+                    if self.pg_mode == PlaygroundMode::WebLive && (res.files.is_empty() || !res.html.trim().is_empty()) {
+                        self.pg_html.clear();
+                        self.pg_css.clear();
+                        self.pg_js.clear();
+                        self.pg_stream_html = res.html;
+                        self.pg_stream_css = res.css;
+                        self.pg_stream_js = res.js;
+                        self.pg_stream_files.clear();
+                        self.pg_stream_stage = 1;
+                        self.pg_stream_cursor = 0;
+                        self.pg_tab = 0;
+                    } else {
+                        let target_files = if res.files.is_empty() {
+                            default_rust_files()
+                        } else {
+                            res.files
+                        };
+                        self.pg_files = target_files
+                            .iter()
+                            .map(|f| PlaygroundFileDto {
+                                path: f.path.clone(),
+                                content: String::new(),
+                            })
+                            .collect();
+                        self.pg_stream_files = target_files;
+                        self.pg_stream_file_idx = 0;
+                        self.pg_stream_cursor = 0;
+                        self.pg_stream_stage = 10;
+                        self.pg_active_file = 0;
+                        self.pg_html = res.html;
+                        self.pg_css = res.css;
+                        self.pg_js = res.js;
+                    }
                     self.pg_note = format!("{} · Aris", res.note);
                     ctx.request_repaint();
                 }

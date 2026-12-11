@@ -4,6 +4,7 @@ pub mod app;
 pub mod theme;
 pub mod ui;
 pub mod notify;
+pub mod pg_workspace;
 pub mod wasm_embed;
 
 use aethravox_core::DeviceProfile;

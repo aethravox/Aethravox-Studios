@@ -130,6 +130,18 @@ mod platform {
         // conexión persistente incluso tras cerrar la app o reiniciar el teléfono.
     }
 
+    pub fn get_playground_dir() -> Option<String> {
+        with_activity(|env, activity| {
+            let obj = env
+                .call_method(activity, "getPlaygroundDir", "()Ljava/lang/String;", &[])
+                .ok()?
+                .l()
+                .ok()?;
+            let jstr = JString::from(obj);
+            let s: String = env.get_string(&jstr).ok()?.into();
+            if s.trim().is_empty() { None } else { Some(s) }
+        })
+    }
     pub fn stop_realtime_listener() {}
 }
 
@@ -517,7 +529,7 @@ mod platform {
 }
 
 #[cfg(target_os = "android")]
-pub use platform::set_android_app;
+pub use platform::{get_playground_dir, set_android_app};
 
 #[cfg(target_arch = "wasm32")]
 pub use platform::{request_web_permission, web_permission_granted};
