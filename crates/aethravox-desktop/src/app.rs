@@ -1009,6 +1009,11 @@ impl AethravoxApp {
         self.videos = demo_videos();
         self.aexos_profiles = demo_aexos_profiles(username);
         self.aexos_active_user_id = 1;
+        self.aexos_unlocked = false;
+        self.aexos_windows.clear();
+        self.aexos_switch_pass.clear();
+        self.aexos_link_pass.clear();
+        self.aexos_wallpaper = "nebula".to_string();
         self.route = Route::Hub;
     }
 
@@ -1324,6 +1329,13 @@ impl AethravoxApp {
         self.aextube_up_dropped_bytes = None;
         self.active_community = None;
         self.active_ticket = None;
+        self.aexos_unlocked = false;
+        self.aexos_start_menu = false;
+        self.aexos_windows.clear();
+        self.aexos_switch_pass.clear();
+        self.aexos_switch_target = None;
+        self.aexos_link_pass.clear();
+        self.aexos_error = None;
         self.reset_chat_state();
         self.route = Route::Login;
     }
@@ -2517,12 +2529,26 @@ impl AethravoxApp {
                         self.aexos_active_user_id =
                             list.first().map(|p| p.user_id).unwrap_or(0);
                     }
+                    if let Some(active) = list
+                        .iter()
+                        .find(|p| p.user_id == self.aexos_active_user_id)
+                    {
+                        self.aexos_wallpaper = active.wallpaper.clone();
+                    }
                     self.aexos_profiles = list;
                 }
                 ApiEvent::AexosSwitched(uid) => {
                     self.aexos_error = None;
                     self.aexos_active_user_id = uid;
-                    self.status_banner = Some("Perfil de aexOS cambiado.".into());
+                    self.aexos_unlocked = true;
+                    self.aexos_switch_pass.clear();
+                    self.aexos_switch_target = None;
+                    self.aexos_start_menu = false;
+                    self.aexos_windows.clear();
+                    if let Some(active) = self.aexos_profiles.iter().find(|p| p.user_id == uid) {
+                        self.aexos_wallpaper = active.wallpaper.clone();
+                    }
+                    self.status_banner = Some("Sesión de aexOS verificada.".into());
                 }
                 ApiEvent::AexosActionOk(msg) => {
                     self.aexos_error = None;
