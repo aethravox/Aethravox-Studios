@@ -117,7 +117,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             .color(p.text_primary),
                     )
                     .fill(p.bg_surface.gamma_multiply(0.7))
-                    .stroke(Stroke::new(1.0, p.border_subtle))
+                    .stroke(Stroke::new(1.0_f32, p.border_subtle))
                     .rounding(Rounding::same(10.0))
                     .min_size(Vec2::new(80.0, 68.0));
                     if ui.add(btn).clicked() {
@@ -159,7 +159,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             .show(ui.ctx(), |ui| {
                 egui::Frame::none()
                     .fill(p.bg_surface)
-                    .stroke(Stroke::new(1.5, border_col))
+                    .stroke(Stroke::new(1.5_f32, border_col))
                     .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::same(0.0))
                     .show(ui, |ui| {
@@ -391,7 +391,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let taskbar_rect = Rect::from_min_size(Pos2::new(area.min.x, area.max.y - 44.0), Vec2::new(area.width(), 44.0));
     let taskbar_resp = ui.allocate_rect(taskbar_rect, egui::Sense::hover());
     painter.rect_filled(taskbar_resp.rect, Rounding::ZERO, p.bg_base);
-    painter.line_segment([taskbar_resp.rect.min, Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y)], Stroke::new(1.0, p.border_subtle));
+    painter.line_segment([taskbar_resp.rect.min, Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y)], Stroke::new(1.0_f32, p.border_subtle));
 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(taskbar_rect), |ui| {
         ui.horizontal(|ui| {
