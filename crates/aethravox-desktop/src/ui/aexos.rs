@@ -1938,7 +1938,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                     let cw = 520;
                                                     let ch = 280;
                                                     let mut svg = format!(
-                                                        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}"><rect width="100%" height="100%" fill="#0b1120"/>"#
+                                                        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}"><rect width="100%" height="100%" fill="#0b1120"/>"##
                                                     );
                                                     for s in &win.paint_strokes {
                                                         if s.points.is_empty() {
@@ -1961,7 +1961,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                             s.color.b()
                                                         );
                                                         svg.push_str(&format!(
-                                                            r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                                                            r##"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round"/>"##,
                                                             s.width
                                                         ));
                                                     }
