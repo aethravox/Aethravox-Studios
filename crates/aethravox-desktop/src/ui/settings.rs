@@ -12,7 +12,7 @@ use crate::api::{
 };
 use crate::app::{AethravoxApp, Route};
 use crate::assets::{
-    avatar_widget, svg_button, svg_danger_button, svg_image, AppIcon,
+    avatar_widget, is_image_filename_or_mime, local_image_preview, svg_button, svg_danger_button, svg_image, AppIcon,
 };
 use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, segmented_tab, Palette};
 
@@ -480,12 +480,44 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             .small()
                             .color(p.text_muted),
                     );
-                    if let Some(name) = &app.avatar_dropped_name {
-                        ui.label(
-                            egui::RichText::new(format!("Imagen lista: {name}"))
-                                .small()
-                                .color(p.accent_secondary),
-                        );
+                    if let (Some(name), Some(bytes)) = (
+                        app.avatar_dropped_name.as_deref(),
+                        app.avatar_dropped_bytes.as_deref(),
+                    ) {
+                        ui.horizontal(|ui| {
+                            let _ = local_image_preview(
+                                ui,
+                                name,
+                                bytes,
+                                egui::vec2(56.0, 56.0),
+                                28.0_f32,
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Imagen lista: {name}"))
+                                    .small()
+                                    .color(p.accent_secondary),
+                            );
+                        });
+                    } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let p_trim = app.avatar_path.trim().to_string();
+                            if !p_trim.is_empty() && is_image_filename_or_mime(&p_trim, "") {
+                                if let Ok(meta) = std::fs::metadata(&p_trim) {
+                                    if meta.is_file() && meta.len() > 0 && meta.len() <= 5 * 1024 * 1024 {
+                                        if let Ok(bytes) = std::fs::read(&p_trim) {
+                                            let _ = local_image_preview(
+                                                ui,
+                                                &p_trim,
+                                                &bytes,
+                                                egui::vec2(56.0, 56.0),
+                                                28.0_f32,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     ui.add_space(4.0);
                     if app.avatar_busy {

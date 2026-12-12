@@ -678,7 +678,9 @@ enum RemoteEntry {
         ext: &'static str,
         version: u64,
     },
-    Failed,
+    Failed {
+        at_gen: u64,
+    },
 }
 
 #[derive(Default)]
@@ -688,11 +690,28 @@ struct RemoteCacheState {
 }
 
 static REMOTE_CACHE: OnceLock<Arc<Mutex<RemoteCacheState>>> = OnceLock::new();
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn cache_handle() -> Arc<Mutex<RemoteCacheState>> {
     REMOTE_CACHE
         .get_or_init(|| Arc::new(Mutex::new(RemoteCacheState::default())))
         .clone()
+}
+
+fn shared_http_client() -> &'static reqwest::Client {
+    HTTP_CLIENT.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            reqwest::Client::new()
+        }
+    })
 }
 
 pub fn resolve_server_url(server_url: &str, raw: &str) -> Option<String> {
@@ -718,7 +737,28 @@ fn fnv1a_64(s: &str) -> u64 {
     h
 }
 
-fn detect_image_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'static str {
+pub fn detect_image_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'static str {
+    // Prioridad 1: magic bytes reales (evita que Content-Type erróneos rompan el decodificador)
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return "png";
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "jpg";
+    }
+    if bytes.starts_with(b"GIF8") {
+        return "gif";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "webp";
+    }
+    if bytes.starts_with(b"BM") {
+        return "bmp";
+    }
+    let head = std::str::from_utf8(&bytes[..bytes.len().min(512)]).unwrap_or("");
+    if head.contains("<svg") {
+        return "svg";
+    }
+    // Prioridad 2: Content-Type HTTP
     if let Some(ct) = content_type {
         let ct_l = ct.to_ascii_lowercase();
         if ct_l.contains("svg") {
@@ -736,23 +776,11 @@ fn detect_image_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'st
         if ct_l.contains("gif") {
             return "gif";
         }
+        if ct_l.contains("bmp") {
+            return "bmp";
+        }
     }
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return "png";
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return "jpg";
-    }
-    if bytes.starts_with(b"GIF8") {
-        return "gif";
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return "webp";
-    }
-    let head = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
-    if head.contains("<svg") {
-        return "svg";
-    }
+    // Prioridad 3: extensión de URL
     let lower_u = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     if lower_u.ends_with(".svg") {
         "svg"
@@ -762,9 +790,23 @@ fn detect_image_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'st
         "webp"
     } else if lower_u.ends_with(".gif") {
         "gif"
+    } else if lower_u.ends_with(".bmp") {
+        "bmp"
     } else {
         "png"
     }
+}
+
+pub fn is_image_filename_or_mime(filename: &str, mime: &str) -> bool {
+    let m = mime.trim().to_ascii_lowercase();
+    if m.starts_with("image/") {
+        return true;
+    }
+    let f = filename.split('?').next().unwrap_or(filename).trim().to_ascii_lowercase();
+    matches!(
+        f.rsplit('.').next(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg")
+    )
 }
 
 pub enum RemoteImageStatus {
@@ -790,6 +832,10 @@ pub fn invalidate_remote_image(ctx: &egui::Context, server_url: &str, raw_url: &
     ctx.request_repaint();
 }
 
+pub fn retry_remote_image(ctx: &egui::Context, server_url: &str, raw_url: &str) {
+    invalidate_remote_image(ctx, server_url, raw_url);
+}
+
 pub fn ensure_remote_image(
     ctx: &egui::Context,
     rt: &AsyncRt,
@@ -807,19 +853,49 @@ pub fn ensure_remote_image(
             Ok(g) => g,
             Err(_) => return RemoteImageStatus::Failed,
         };
-        if let Some(entry) = guard.entries.get(&full_url) {
+        let cur_gen = guard.generation;
+        let retry_stale_fail = matches!(
+            guard.entries.get(&full_url),
+            Some(RemoteEntry::Failed { at_gen }) if cur_gen.saturating_sub(*at_gen) > 24
+        );
+        if retry_stale_fail {
+            guard.entries.remove(&full_url);
+        } else if let Some(entry) = guard.entries.get(&full_url) {
             return match entry {
                 RemoteEntry::Ready { bytes, ext, version } => RemoteImageStatus::Ready {
                     uri: format!("bytes://aethra_{:016x}_v{}.{}", fnv1a_64(&full_url), version, ext),
                     bytes: Arc::clone(bytes),
                 },
                 RemoteEntry::Loading => RemoteImageStatus::Loading,
-                RemoteEntry::Failed => RemoteImageStatus::Failed,
+                RemoteEntry::Failed { .. } => RemoteImageStatus::Failed,
             };
         }
 
-        if guard.entries.len() > 64 {
-            guard.entries.clear();
+        if guard.entries.len() > 240 {
+            let drop_keys: Vec<String> = guard
+                .entries
+                .iter()
+                .filter_map(|(k, v)| match v {
+                    RemoteEntry::Failed { .. } => Some(k.clone()),
+                    RemoteEntry::Ready { version, .. } if cur_gen.saturating_sub(*version) > 96 => {
+                        Some(k.clone())
+                    }
+                    _ => None,
+                })
+                .take(120)
+                .collect();
+            for k in drop_keys {
+                if let Some(RemoteEntry::Ready { ext, version, .. }) = guard.entries.remove(&k) {
+                    let old_uri = format!("bytes://aethra_{:016x}_v{}.{}", fnv1a_64(&k), version, ext);
+                    ctx.forget_image(&old_uri);
+                }
+            }
+            if guard.entries.len() > 260 {
+                let extra: Vec<String> = guard.entries.keys().take(64).cloned().collect();
+                for k in extra {
+                    guard.entries.remove(&k);
+                }
+            }
         }
         guard.entries.insert(full_url.clone(), RemoteEntry::Loading);
     }
@@ -835,7 +911,7 @@ pub fn ensure_remote_image(
     let ctx_clone = ctx.clone();
 
     rt.spawn(async move {
-        let client = reqwest::Client::new();
+        let client = shared_http_client();
         let mut req = client.get(&fetch_url);
         if let Some(tok) = attach_auth {
             req = req.bearer_auth(tok);
@@ -874,7 +950,7 @@ pub fn ensure_remote_image(
                     );
                 }
                 None => {
-                    guard.entries.insert(fetch_url, RemoteEntry::Failed);
+                    guard.entries.insert(fetch_url, RemoteEntry::Failed { at_gen: version });
                 }
             }
         }
@@ -962,6 +1038,35 @@ pub fn avatar_widget(
     resp
 }
 
+pub fn local_image_preview(
+    ui: &mut egui::Ui,
+    filename: &str,
+    bytes: &[u8],
+    max_size: Vec2,
+    rounding: f32,
+) -> Option<egui::Response> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let ext = detect_image_ext(None, filename, bytes);
+    let uri = format!(
+        "bytes://aethra_local_{:016x}_{}.{}",
+        fnv1a_64(filename) ^ (bytes.len() as u64),
+        bytes.first().copied().unwrap_or(0),
+        ext
+    );
+    let shared: Arc<[u8]> = Arc::from(bytes.to_vec());
+    let img = egui::Image::from_bytes(uri, Bytes::Shared(shared))
+        .max_size(max_size)
+        .maintain_aspect_ratio(true)
+        .rounding(Rounding::same(rounding));
+    let resp = ui.add(img).interact(egui::Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    Some(resp)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn remote_image_preview(
     ui: &mut egui::Ui,
@@ -986,12 +1091,50 @@ pub fn remote_image_preview(
             Some(resp)
         }
         RemoteImageStatus::Loading => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(egui::RichText::new("Cargando imagen…").small().color(p.text_muted));
-            });
+            let ph_w = max_size.x.clamp(90.0, 220.0);
+            let ph_h = (max_size.y * 0.55).clamp(48.0, 120.0);
+            egui::Frame::none()
+                .fill(p.bg_elevated.gamma_multiply(0.75))
+                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                .rounding(Rounding::same(rounding))
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.set_min_size(Vec2::new(ph_w, ph_h));
+                    ui.centered_and_justified(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(egui::RichText::new("Cargando imagen…").small().color(p.text_muted));
+                        });
+                    });
+                });
             None
         }
-        RemoteImageStatus::Failed | RemoteImageStatus::Empty => None,
+        RemoteImageStatus::Failed => {
+            let resp = egui::Frame::none()
+                .fill(p.bg_elevated.gamma_multiply(0.6))
+                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                .rounding(Rounding::same(rounding))
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(svg_image(AppIcon::ChatImage, 16.0, p.text_muted));
+                        ui.label(
+                            egui::RichText::new("Vista previa no disponible · Reintentar")
+                                .small()
+                                .color(p.text_secondary),
+                        );
+                    });
+                })
+                .response
+                .interact(egui::Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                retry_remote_image(ui.ctx(), server_url, raw_url);
+            }
+            None
+        }
+        RemoteImageStatus::Empty => None,
     }
 }

@@ -1,21 +1,29 @@
 use aethravox_core::{
-    AexosLinkRequest, AexosProfileDto, AexosSavePrefsRequest, AexosSwitchRequest,
+    AexosLinkRequest, AexosProfileDto, AexosSavePrefsRequest, AexosSwitchRequest, DocumentDto,
 };
 use egui::{Color32, Pos2, Rect, Rounding, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
     spawn_aexos_delete, spawn_aexos_link, spawn_aexos_profiles, spawn_aexos_save_prefs,
-    spawn_aexos_switch,
+    spawn_aexos_switch, spawn_aris_create_chat,
 };
 use crate::app::{AethravoxApp, Route};
 use crate::assets::{
-    svg_button, svg_danger_button, svg_image, svg_primary_button, svg_square_button, AppIcon,
+    avatar_widget, svg_button, svg_danger_button, svg_image, svg_primary_button,
+    svg_square_button, AppIcon,
 };
 use crate::theme::{
-    avatar_badge, badge_pill, card_frame, danger_button, elevated_frame, primary_button,
-    secondary_button, Palette,
+    badge_pill, card_frame, danger_button, elevated_frame, primary_button, secondary_button,
+    Palette,
 };
+
+#[derive(Clone, Debug)]
+pub struct PaintStroke {
+    pub points: Vec<Pos2>,
+    pub color: Color32,
+    pub width: f32,
+}
 
 #[derive(Clone, Debug)]
 pub struct AexOsWindow {
@@ -31,12 +39,20 @@ pub struct AexOsWindow {
     pub crashed: bool,
     pub terminal_input: String,
     pub terminal_lines: Vec<String>,
+    pub terminal_history: Vec<String>,
+    pub terminal_hist_idx: Option<usize>,
     pub notepad_text: String,
     pub notepad_file: Option<String>,
+    pub notepad_save_name: String,
+    pub notepad_mono: bool,
     pub explorer_path: String,
     pub calc_expr: String,
     pub calc_display: String,
     pub settings_tab: usize,
+    pub paint_strokes: Vec<PaintStroke>,
+    pub paint_active: Option<PaintStroke>,
+    pub paint_color: Color32,
+    pub paint_width: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +62,7 @@ pub enum AexOsAppType {
     Explorer,
     Notepad,
     Calculator,
+    Paint,
     Settings,
 }
 
@@ -123,6 +140,15 @@ const NATIVE_APPS: &[AppMeta] = &[
         name: "Calculadora",
         short_name: "Calc",
         default_size: Vec2::new(320.0, 380.0),
+    },
+    AppMeta {
+        id: "paint",
+        app_type: AexOsAppType::Paint,
+        icon: "🎨",
+        svg_icon: AppIcon::CanvasPen,
+        name: "Paint Studio",
+        short_name: "Paint",
+        default_size: Vec2::new(580.0, 420.0),
     },
     AppMeta {
         id: "settings",
@@ -214,6 +240,117 @@ fn clamp_rect_to_area(rect: Rect, work_area: Rect, min_size: Vec2) -> Rect {
     Rect::from_min_size(Pos2::new(min_x, min_y), Vec2::new(w, h))
 }
 
+#[derive(Clone, Copy)]
+enum WinGlyph {
+    Close,
+    Maximize,
+    Restore,
+    Minimize,
+    SnapLeft,
+    SnapRight,
+}
+
+fn paint_win_glyph(painter: &egui::Painter, rect: Rect, kind: WinGlyph, color: Color32) {
+    let c = rect.center();
+    let st = Stroke::new(1.4_f32, color);
+    match kind {
+        WinGlyph::Close => {
+            let d = 4.2_f32;
+            painter.line_segment(
+                [Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)],
+                st,
+            );
+        }
+        WinGlyph::Maximize => {
+            let box_r = Rect::from_center_size(c, Vec2::splat(9.0));
+            painter.rect_stroke(box_r, Rounding::same(1.5_f32), st);
+        }
+        WinGlyph::Restore => {
+            let back = Rect::from_min_size(Pos2::new(c.x - 2.5, c.y - 5.0), Vec2::splat(7.5));
+            let front = Rect::from_min_size(Pos2::new(c.x - 5.0, c.y - 2.5), Vec2::splat(7.5));
+            painter.rect_stroke(back, Rounding::same(1.2_f32), st);
+            painter.rect_stroke(front, Rounding::same(1.2_f32), st);
+        }
+        WinGlyph::Minimize => {
+            painter.line_segment(
+                [Pos2::new(c.x - 4.5, c.y + 1.5), Pos2::new(c.x + 4.5, c.y + 1.5)],
+                st,
+            );
+        }
+        WinGlyph::SnapLeft => {
+            let outer = Rect::from_center_size(c, Vec2::new(11.0, 9.0));
+            painter.rect_stroke(outer, Rounding::same(1.5_f32), st);
+            let left_half = Rect::from_min_max(
+                outer.min + Vec2::splat(1.0),
+                Pos2::new(outer.center().x, outer.max.y - 1.0),
+            );
+            painter.rect_filled(left_half, Rounding::ZERO, color.gamma_multiply(0.65));
+        }
+        WinGlyph::SnapRight => {
+            let outer = Rect::from_center_size(c, Vec2::new(11.0, 9.0));
+            painter.rect_stroke(outer, Rounding::same(1.5_f32), st);
+            let right_half = Rect::from_min_max(
+                Pos2::new(outer.center().x, outer.min.y + 1.0),
+                outer.max - Vec2::splat(1.0),
+            );
+            painter.rect_filled(right_half, Rounding::ZERO, color.gamma_multiply(0.65));
+        }
+    }
+}
+
+fn paint_os_emblem(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let gap = 1.6_f32;
+    let half_w = (rect.width() - gap) * 0.5;
+    let half_h = (rect.height() - gap) * 0.5;
+    let tl = Rect::from_min_size(rect.min, Vec2::new(half_w, half_h));
+    let tr = Rect::from_min_size(Pos2::new(rect.min.x + half_w + gap, rect.min.y), Vec2::new(half_w, half_h));
+    let bl = Rect::from_min_size(Pos2::new(rect.min.x, rect.min.y + half_h + gap), Vec2::new(half_w, half_h));
+    let br = Rect::from_min_size(Pos2::new(rect.min.x + half_w + gap, rect.min.y + half_h + gap), Vec2::new(half_w, half_h));
+    let r = Rounding::same(1.4_f32);
+    painter.rect_filled(tl, r, color);
+    painter.rect_filled(tr, r, color.gamma_multiply(0.82));
+    painter.rect_filled(bl, r, color.gamma_multiply(0.82));
+    painter.rect_filled(br, r, color);
+}
+
+fn profile_avatar_url(app: &AethravoxApp, username: &str, user_id: i64) -> String {
+    if let Some(prof) = app.profile.as_ref() {
+        if prof.username.eq_ignore_ascii_case(username) && !prof.avatar_url.is_empty() {
+            return prof.avatar_url.clone();
+        }
+    }
+    if let Some(hub) = app.hub.as_ref() {
+        if (hub.user.id == user_id || hub.user.username.eq_ignore_ascii_case(username))
+            && !hub.user.avatar_url.is_empty()
+        {
+            return hub.user.avatar_url.clone();
+        }
+    }
+    String::new()
+}
+
+fn paint_starfield(painter: &egui::Painter, area: Rect, p: &Palette) {
+    let star_col = if p.is_dark {
+        Color32::from_rgba_unmultiplied(235, 240, 255, 65)
+    } else {
+        p.accent_primary.gamma_multiply(0.16)
+    };
+    for idx in 0..28u32 {
+        let fx = (((idx * 73 + 19) % 97) as f32) / 97.0;
+        let fy = (((idx * 41 + 13) % 89) as f32) / 89.0;
+        let rad = if idx % 5 == 0 { 1.8 } else { 1.1 };
+        let pos = Pos2::new(
+            area.min.x + fx * area.width(),
+            area.min.y + fy * area.height() * 0.78,
+        );
+        painter.circle_filled(pos, rad, star_col);
+    }
+}
+
 fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
     let base = match wp {
         "obsidian" | "solid" => {
@@ -235,6 +372,13 @@ fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
                 Color32::from_rgb(10, 9, 24)
             } else {
                 Color32::from_rgb(238, 240, 250)
+            }
+        }
+        "aurora" => {
+            if p.is_dark {
+                Color32::from_rgb(6, 14, 22)
+            } else {
+                Color32::from_rgb(232, 244, 246)
             }
         }
         _ => {
@@ -267,7 +411,6 @@ fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
                 );
                 y += step;
             }
-            // Subtle accent corner glow
             for (r, a) in [(220.0_f32, 10u8), (130.0_f32, 14u8)] {
                 painter.circle_filled(
                     Pos2::new(area.max.x - 100.0, area.min.y + 80.0),
@@ -294,7 +437,6 @@ fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
                     Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
                 );
             }
-            // Crisp geometric horizon lines
             for i in 1..=5 {
                 let y = area.max.y - 44.0 - (i as f32 * i as f32 * 6.5);
                 if y > area.min.y + 20.0 {
@@ -309,8 +451,28 @@ fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
                 }
             }
         }
+        "aurora" => {
+            paint_starfield(painter, area, p);
+            let teal = Color32::from_rgb(20, 184, 166);
+            let violet = Color32::from_rgb(139, 92, 246);
+            let bands = [
+                (0.24_f32, 0.20_f32, teal, 22u8),
+                (0.52_f32, 0.28_f32, p.accent_secondary, 20u8),
+                (0.76_f32, 0.22_f32, violet, 18u8),
+            ];
+            for (fx, fy, col, alpha) in bands {
+                let pt = Pos2::new(area.min.x + area.width() * fx, area.min.y + area.height() * fy);
+                for (r, mul) in [(220.0_f32, 1.0_f32), (135.0_f32, 1.4_f32)] {
+                    let a = ((alpha as f32) * mul).min(42.0) as u8;
+                    painter.circle_filled(
+                        pt,
+                        r,
+                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a),
+                    );
+                }
+            }
+        }
         "obsidian" | "solid" => {
-            // Clean minimal obsidian border accent
             painter.line_segment(
                 [
                     Pos2::new(area.min.x, area.min.y),
@@ -320,7 +482,7 @@ fn paint_wallpaper(painter: &egui::Painter, area: Rect, wp: &str, p: &Palette) {
             );
         }
         _ => {
-            // "nebula" — Windows 11 Bloom-inspired ambient nebula
+            paint_starfield(painter, area, p);
             let tl = Pos2::new(area.min.x + area.width() * 0.16, area.min.y + area.height() * 0.22);
             let br = Pos2::new(area.max.x - area.width() * 0.18, area.max.y - area.height() * 0.26);
             for (r, a) in [(260.0_f32, 9u8), (180.0_f32, 13u8), (110.0_f32, 18u8)] {
@@ -394,23 +556,31 @@ fn spawn_window(
         Vec2::new(260.0, 200.0),
     );
 
-    let (title, initial_note_text, initial_note_file) = match (&notepad_file, app_type) {
-        (Some((fname, content)), AexOsAppType::Notepad) => (
-            format!("Bloc de Notas — {fname}"),
-            content.clone(),
-            Some(fname.clone()),
-        ),
-        (_, AexOsAppType::Notepad) => (
-            "Bloc de Notas — Perfil".to_string(),
-            notes_text.to_string(),
-            None,
-        ),
-        _ => (meta.name.to_string(), String::new(), None),
-    };
+    let (title, initial_note_text, initial_note_file, initial_save_name) =
+        match (&notepad_file, app_type) {
+            (Some((fname, content)), AexOsAppType::Notepad) => (
+                format!("Bloc de Notas — {fname}"),
+                content.clone(),
+                Some(fname.clone()),
+                fname.clone(),
+            ),
+            (_, AexOsAppType::Notepad) => (
+                "Bloc de Notas — Perfil".to_string(),
+                notes_text.to_string(),
+                None,
+                "nota_nueva.txt".to_string(),
+            ),
+            _ => (
+                meta.name.to_string(),
+                String::new(),
+                None,
+                "nota_nueva.txt".to_string(),
+            ),
+        };
 
     let term_banner = vec![
         format!("aexOS Kernel 2.5 LTS [x86_64-aethra-ring3] · Sesión @{username}"),
-        "Aislamiento de procesos activo. Escribe 'help' o 'neofetch'.".to_string(),
+        "Aislamiento de procesos activo. Escribe 'help', 'neofetch', 'paint' o 'aris <consulta>'.".to_string(),
     ];
 
     app.aexos_windows.push(AexOsWindow {
@@ -426,12 +596,20 @@ fn spawn_window(
         crashed: false,
         terminal_input: String::new(),
         terminal_lines: term_banner,
+        terminal_history: Vec::new(),
+        terminal_hist_idx: None,
         notepad_text: initial_note_text,
         notepad_file: initial_note_file,
+        notepad_save_name: initial_save_name,
+        notepad_mono: false,
         explorer_path: format!("/home/{username}/documentos"),
         calc_expr: String::new(),
         calc_display: "0".to_string(),
         settings_tab: 0,
+        paint_strokes: Vec::new(),
+        paint_active: None,
+        paint_color: Color32::from_rgb(56, 189, 248),
+        paint_width: 4.0,
     });
 }
 
@@ -494,6 +672,24 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     let vfs_files = parse_vfs_files(&profile_snapshot.files_json);
     let pinned_apps = parse_pinned_apps(&profile_snapshot.pinned_apps_json);
+    let docs_snapshot: Vec<DocumentDto> = if app
+        .aexos_windows
+        .iter()
+        .any(|w| w.app_type == AexOsAppType::Explorer && w.explorer_path == "/docs")
+    {
+        app.docs.clone()
+    } else {
+        Vec::new()
+    };
+    let active_avatar_url =
+        profile_avatar_url(app, &profile_snapshot.username, profile_snapshot.user_id);
+    let profile_avatars: Vec<(i64, String)> = profiles_snapshot
+        .iter()
+        .map(|pr| (pr.user_id, profile_avatar_url(app, &pr.username, pr.user_id)))
+        .collect();
+    let rt_ref = &app.rt;
+    let srv_ref = app.server_url.as_str();
+    let tok_ref = app.token.as_deref();
 
     let desktop_resp = ui.allocate_space(Vec2::new(screen_w, screen_h));
     let area = desktop_resp.1;
@@ -502,6 +698,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         area.min,
         Vec2::new(area.width(), (area.height() - taskbar_h).max(160.0)),
     );
+    let ctx_menu_id = egui::Id::new("aexos_desktop_ctx_menu_pos");
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.aexos_start_menu = false;
+        ctx.data_mut(|d| d.remove::<Pos2>(ctx_menu_id));
+    }
 
     // Paint desktop wallpaper
     let painter = ui.painter_at(area);
@@ -587,6 +788,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut delete_profile_id: Option<i64> = None;
     let mut nav_target: Option<Route> = None;
     let mut lock_session = false;
+    let mut tile_windows = false;
+    let mut toggle_show_desktop = false;
+    let mut aris_prompt_cmd: Option<String> = None;
 
     // 2. Desktop Shortcuts (Windows-style vertical columns on the left)
     if profile_snapshot.show_desktop_icons {
@@ -779,13 +983,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             );
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        ui.painter().text(
-                            close_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "✕",
-                            egui::FontId::proportional(11.5),
-                            p.danger,
-                        );
+                        paint_win_glyph(ui.painter(), close_rect, WinGlyph::Close, p.danger);
                         if close_resp.clicked() {
                             close_win_id = Some(win.id);
                         }
@@ -809,11 +1007,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             );
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        ui.painter().text(
-                            max_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            if win.maximized { "🗗" } else { "🗖" },
-                            egui::FontId::proportional(11.5),
+                        paint_win_glyph(
+                            ui.painter(),
+                            max_rect,
+                            if win.maximized {
+                                WinGlyph::Restore
+                            } else {
+                                WinGlyph::Maximize
+                            },
                             p.text_secondary,
                         );
                         if max_resp.on_hover_text("Maximizar / Restaurar").clicked() {
@@ -840,11 +1041,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 );
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
-                            ui.painter().text(
-                                sr_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "◨",
-                                egui::FontId::proportional(12.0),
+                            paint_win_glyph(
+                                ui.painter(),
+                                sr_rect,
+                                WinGlyph::SnapRight,
                                 p.text_secondary,
                             );
                             if sr_resp.on_hover_text("Acoplar derecha").clicked() {
@@ -869,11 +1069,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 );
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
-                            ui.painter().text(
-                                sl_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "◧",
-                                egui::FontId::proportional(12.0),
+                            paint_win_glyph(
+                                ui.painter(),
+                                sl_rect,
+                                WinGlyph::SnapLeft,
                                 p.text_secondary,
                             );
                             if sl_resp.on_hover_text("Acoplar izquierda").clicked() {
@@ -900,11 +1099,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             );
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        ui.painter().text(
-                            min_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "—",
-                            egui::FontId::proportional(11.5),
+                        paint_win_glyph(
+                            ui.painter(),
+                            min_rect,
+                            WinGlyph::Minimize,
                             p.text_secondary,
                         );
                         if min_resp.on_hover_text("Minimizar").clicked() {
@@ -1067,12 +1265,45 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                     )
                                                     .font(egui::TextStyle::Monospace)
                                                     .desired_width(inp_w)
-                                                    .hint_text("help, ls, neofetch..."),
+                                                    .hint_text("help, ls, neofetch, paint, aris..."),
                                                 );
+                                                if resp.has_focus() && !win.terminal_history.is_empty() {
+                                                    let up = ui.input(|i| i.key_pressed(egui::Key::ArrowUp));
+                                                    let down = ui.input(|i| i.key_pressed(egui::Key::ArrowDown));
+                                                    if up {
+                                                        let next = match win.terminal_hist_idx {
+                                                            None => win.terminal_history.len().saturating_sub(1),
+                                                            Some(idx) => idx.saturating_sub(1),
+                                                        };
+                                                        win.terminal_hist_idx = Some(next);
+                                                        win.terminal_input = win.terminal_history[next].clone();
+                                                    } else if down {
+                                                        if let Some(idx) = win.terminal_hist_idx {
+                                                            if idx + 1 < win.terminal_history.len() {
+                                                                let next = idx + 1;
+                                                                win.terminal_hist_idx = Some(next);
+                                                                win.terminal_input = win.terminal_history[next].clone();
+                                                            } else {
+                                                                win.terminal_hist_idx = None;
+                                                                win.terminal_input.clear();
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 let entered = resp.lost_focus()
                                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                                 if ui.button("Ejecutar").clicked() || entered {
                                                     let cmd = win.terminal_input.clone();
+                                                    let trimmed = cmd.trim();
+                                                    if !trimmed.is_empty()
+                                                        && win.terminal_history.last().map(|s| s.as_str()) != Some(trimmed)
+                                                    {
+                                                        win.terminal_history.push(trimmed.to_string());
+                                                        if win.terminal_history.len() > 60 {
+                                                            win.terminal_history.remove(0);
+                                                        }
+                                                    }
+                                                    win.terminal_hist_idx = None;
                                                     win.terminal_input.clear();
                                                     term_command = Some((win.id, cmd));
                                                     resp.request_focus();
@@ -1160,7 +1391,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                 );
                                                 if ui
                                                     .selectable_label(
-                                                        !win.explorer_path.starts_with("/sys"),
+                                                        !win.explorer_path.starts_with("/sys")
+                                                            && win.explorer_path != "/docs",
                                                         "Mis Documentos",
                                                     )
                                                     .clicked()
@@ -1169,6 +1401,15 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                         "/home/{}/documentos",
                                                         profile_snapshot.username
                                                     );
+                                                }
+                                                if ui
+                                                    .selectable_label(
+                                                        win.explorer_path == "/docs",
+                                                        "Docs Estudio",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    win.explorer_path = "/docs".to_string();
                                                 }
                                                 if ui
                                                     .selectable_label(
@@ -1182,7 +1423,75 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                             });
                                             ui.separator();
 
-                                            if win.explorer_path.starts_with("/sys") {
+                                            if win.explorer_path == "/docs" {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "Biblioteca de Documentos de Aethravox Studios:",
+                                                        )
+                                                        .small()
+                                                        .color(p.text_muted),
+                                                    );
+                                                    if secondary_button(ui, p, "Abrir app Docs")
+                                                        .clicked()
+                                                    {
+                                                        nav_target = Some(Route::Docs);
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                egui::ScrollArea::vertical()
+                                                    .id_salt(("exp_docs_scroll", win.id))
+                                                    .max_height((body_h - 68.0).max(80.0))
+                                                    .show(ui, |ui| {
+                                                        if docs_snapshot.is_empty() {
+                                                            ui.label(
+                                                                egui::RichText::new(
+                                                                    "No hay documentos sincronizados aún. Abre la app Docs para cargarlos.",
+                                                                )
+                                                                .small()
+                                                                .color(p.text_muted),
+                                                            );
+                                                        } else {
+                                                            for doc in &docs_snapshot {
+                                                                elevated_frame(p).show(ui, |ui| {
+                                                                    ui.horizontal_wrapped(|ui| {
+                                                                        ui.label(
+                                                                            egui::RichText::new(format!(
+                                                                                "{} {}",
+                                                                                if doc.icon.is_empty() {
+                                                                                    "📄"
+                                                                                } else {
+                                                                                    doc.icon.as_str()
+                                                                                },
+                                                                                doc.title
+                                                                            ))
+                                                                            .strong(),
+                                                                        );
+                                                                        ui.label(
+                                                                            egui::RichText::new(format!(
+                                                                                "· {} · {}",
+                                                                                doc.file_type, doc.size
+                                                                            ))
+                                                                            .small()
+                                                                            .color(p.text_muted),
+                                                                        );
+                                                                        if ui.small_button("Ver en Docs").clicked() {
+                                                                            nav_target = Some(Route::Docs);
+                                                                        }
+                                                                    });
+                                                                    if !doc.description.is_empty() {
+                                                                        ui.label(
+                                                                            egui::RichText::new(&doc.description)
+                                                                                .small()
+                                                                                .color(p.text_secondary),
+                                                                        );
+                                                                    }
+                                                                });
+                                                                ui.add_space(4.0);
+                                                            }
+                                                        }
+                                                    });
+                                            } else if win.explorer_path.starts_with("/sys") {
                                                 ui.label(
                                                     egui::RichText::new(
                                                         "Archivos virtuales del kernel (solo lectura):",
@@ -1283,7 +1592,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                                         ui.label(
                                                                             egui::RichText::new(
                                                                                 format!(
-                                                                                    "· {}",
+                                                                                    "· {} B · {}",
+                                                                                    f.content.len(),
                                                                                     f.created
                                                                                 ),
                                                                             )
@@ -1342,6 +1652,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                             Some(win.notepad_text.clone());
                                                     }
                                                 }
+                                                if secondary_button(ui, p, "+ Nueva").clicked() {
+                                                    win.notepad_file = None;
+                                                    win.notepad_text.clear();
+                                                    win.notepad_save_name = "nota_nueva.txt".to_string();
+                                                    win.title = "Bloc de Notas — Nueva nota".to_string();
+                                                }
                                                 if win.notepad_file.is_some()
                                                     && secondary_button(ui, p, "Ver Notas Perfil")
                                                         .clicked()
@@ -1352,23 +1668,67 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                     win.title =
                                                         "Bloc de Notas — Perfil".to_string();
                                                 }
+                                                if ui
+                                                    .selectable_label(win.notepad_mono, "Mono")
+                                                    .clicked()
+                                                {
+                                                    win.notepad_mono = !win.notepad_mono;
+                                                }
+                                            });
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new("Guardar como:")
+                                                        .small()
+                                                        .color(p.text_muted),
+                                                );
+                                                ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut win.notepad_save_name,
+                                                    )
+                                                    .desired_width(150.0)
+                                                    .hint_text("archivo.txt"),
+                                                );
+                                                if secondary_button(ui, p, "Guardar archivo")
+                                                    .clicked()
+                                                    && !win.notepad_save_name.trim().is_empty()
+                                                {
+                                                    let fname = win.notepad_save_name.trim().to_string();
+                                                    win.notepad_file = Some(fname.clone());
+                                                    win.title = format!("Bloc de Notas — {fname}");
+                                                    vfs_update_file =
+                                                        Some((fname, win.notepad_text.clone()));
+                                                }
                                             });
                                             ui.add_space(6.0);
                                             egui::ScrollArea::vertical()
                                                 .id_salt(("note_scroll", win.id))
-                                                .max_height((body_h - 50.0).max(80.0))
+                                                .max_height((body_h - 104.0).max(80.0))
                                                 .show(ui, |ui| {
-                                                    ui.add(
-                                                        egui::TextEdit::multiline(
-                                                            &mut win.notepad_text,
-                                                        )
-                                                        .desired_width(f32::INFINITY)
-                                                        .desired_rows(12)
-                                                        .hint_text(
-                                                            "Escribe notas seguras sincronizadas con tu cuenta...",
-                                                        ),
+                                                    let mut ed = egui::TextEdit::multiline(
+                                                        &mut win.notepad_text,
+                                                    )
+                                                    .desired_width(f32::INFINITY)
+                                                    .desired_rows(11)
+                                                    .hint_text(
+                                                        "Escribe notas seguras sincronizadas con tu cuenta...",
                                                     );
+                                                    if win.notepad_mono {
+                                                        ed = ed.font(egui::TextStyle::Monospace);
+                                                    }
+                                                    ui.add(ed);
                                                 });
+                                            ui.add_space(4.0);
+                                            let lines_c = win.notepad_text.lines().count().max(1);
+                                            let words_c = win.notepad_text.split_whitespace().count();
+                                            let chars_c = win.notepad_text.chars().count();
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{lines_c} líneas · {words_c} palabras · {chars_c} caracteres"
+                                                ))
+                                                .small()
+                                                .color(p.text_muted),
+                                            );
                                         }
                                         AexOsAppType::Calculator => {
                                             elevated_frame(p).show(ui, |ui| {
@@ -1493,6 +1853,185 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                 ui.add_space(4.0);
                                             }
                                         }
+                                        AexOsAppType::Paint => {
+                                            ui.horizontal_wrapped(|ui| {
+                                                let colors = [
+                                                    Color32::from_rgb(248, 250, 252),
+                                                    Color32::from_rgb(15, 23, 42),
+                                                    p.accent_primary,
+                                                    p.accent_secondary,
+                                                    Color32::from_rgb(239, 68, 68),
+                                                    Color32::from_rgb(245, 158, 11),
+                                                    Color32::from_rgb(16, 185, 129),
+                                                    Color32::from_rgb(56, 189, 248),
+                                                ];
+                                                for col in colors {
+                                                    let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                                        Vec2::splat(20.0),
+                                                        egui::Sense::click(),
+                                                    );
+                                                    ui.painter().rect_filled(
+                                                        sw_rect,
+                                                        Rounding::same(5.0_f32),
+                                                        col,
+                                                    );
+                                                    let active_sw = win.paint_color == col;
+                                                    ui.painter().rect_stroke(
+                                                        sw_rect,
+                                                        Rounding::same(5.0_f32),
+                                                        Stroke::new(
+                                                            if active_sw { 2.0_f32 } else { 1.0_f32 },
+                                                            if active_sw {
+                                                                p.text_primary
+                                                            } else {
+                                                                p.border_subtle
+                                                            },
+                                                        ),
+                                                    );
+                                                    if sw_resp.clicked() {
+                                                        win.paint_color = col;
+                                                    }
+                                                }
+                                                ui.separator();
+                                                for w_opt in [2.0_f32, 4.0, 8.0, 14.0] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            (win.paint_width - w_opt).abs() < 0.2,
+                                                            format!("{}px", w_opt as i32),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        win.paint_width = w_opt;
+                                                    }
+                                                }
+                                                if secondary_button(ui, p, "Deshacer").clicked() {
+                                                    win.paint_strokes.pop();
+                                                }
+                                                if danger_button(ui, p, "Limpiar").clicked() {
+                                                    win.paint_strokes.clear();
+                                                    win.paint_active = None;
+                                                }
+                                                if primary_button(ui, p, "💾 Guardar SVG").clicked()
+                                                {
+                                                    let cw = 520;
+                                                    let ch = 280;
+                                                    let mut svg = format!(
+                                                        "<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}"><rect width="100%" height="100%" fill="#0b1120"/>"
+                                                    );
+                                                    for s in &win.paint_strokes {
+                                                        if s.points.is_empty() {
+                                                            continue;
+                                                        }
+                                                        let d: String = s
+                                                            .points
+                                                            .iter()
+                                                            .enumerate()
+                                                            .map(|(i, pt)| {
+                                                                let cmd = if i == 0 { "M" } else { "L" };
+                                                                format!("{cmd}{:.1},{:.1}", pt.x, pt.y)
+                                                            })
+                                                            .collect::<Vec<_>>()
+                                                            .join(" ");
+                                                        let hex = format!(
+                                                            "#{:02x}{:02x}{:02x}",
+                                                            s.color.r(),
+                                                            s.color.g(),
+                                                            s.color.b()
+                                                        );
+                                                        svg.push_str(&format!(
+                                                            "<path d="{d}" fill="none" stroke="{hex}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round"/>",
+                                                            s.width
+                                                        ));
+                                                    }
+                                                    svg.push_str("</svg>");
+                                                    let fname = format!("dibujo_aexos_{}.svg", win.id);
+                                                    vfs_update_file = Some((fname, svg));
+                                                }
+                                            });
+                                            ui.add_space(6.0);
+                                            let canvas_h = (body_h - 46.0).max(120.0);
+                                            let canvas_w = ui.available_width().max(180.0);
+                                            let (canvas_rect, canvas_resp) = ui.allocate_exact_size(
+                                                Vec2::new(canvas_w, canvas_h),
+                                                egui::Sense::click_and_drag(),
+                                            );
+                                            let cp = ui.painter_at(canvas_rect);
+                                            cp.rect_filled(
+                                                canvas_rect,
+                                                Rounding::same(10.0_f32),
+                                                if p.is_dark {
+                                                    Color32::from_rgb(10, 14, 24)
+                                                } else {
+                                                    Color32::from_rgb(252, 253, 255)
+                                                },
+                                            );
+                                            cp.rect_stroke(
+                                                canvas_rect,
+                                                Rounding::same(10.0_f32),
+                                                Stroke::new(1.0_f32, p.border_strong),
+                                            );
+                                            if canvas_resp.drag_started() {
+                                                if let Some(pos) = canvas_resp.interact_pointer_pos() {
+                                                    let rel = Pos2::new(
+                                                        pos.x - canvas_rect.min.x,
+                                                        pos.y - canvas_rect.min.y,
+                                                    );
+                                                    win.paint_active = Some(PaintStroke {
+                                                        points: vec![rel],
+                                                        color: win.paint_color,
+                                                        width: win.paint_width,
+                                                    });
+                                                }
+                                            }
+                                            if canvas_resp.dragged() {
+                                                if let Some(pos) = canvas_resp.interact_pointer_pos() {
+                                                    let rel = Pos2::new(
+                                                        pos.x - canvas_rect.min.x,
+                                                        pos.y - canvas_rect.min.y,
+                                                    );
+                                                    if let Some(ref mut act) = win.paint_active {
+                                                        if act
+                                                            .points
+                                                            .last()
+                                                            .map_or(true, |last| last.distance(rel) >= 1.5)
+                                                        {
+                                                            act.points.push(rel);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if canvas_resp.drag_stopped() {
+                                                if let Some(done) = win.paint_active.take() {
+                                                    if !done.points.is_empty() {
+                                                        win.paint_strokes.push(done);
+                                                    }
+                                                }
+                                            }
+                                            for st in win.paint_strokes.iter().chain(win.paint_active.iter()) {
+                                                let abs_pts: Vec<Pos2> = st
+                                                    .points
+                                                    .iter()
+                                                    .map(|pt| {
+                                                        Pos2::new(
+                                                            canvas_rect.min.x + pt.x,
+                                                            canvas_rect.min.y + pt.y,
+                                                        )
+                                                    })
+                                                    .collect();
+                                                if abs_pts.len() == 1 {
+                                                    cp.circle_filled(
+                                                        abs_pts[0],
+                                                        st.width * 0.5,
+                                                        st.color,
+                                                    );
+                                                } else if abs_pts.len() > 1 {
+                                                    cp.add(egui::Shape::line(
+                                                        abs_pts,
+                                                        Stroke::new(st.width, st.color),
+                                                    ));
+                                                }
+                                            }
+                                        }
                                         AexOsAppType::Settings => {
                                             ui.horizontal_wrapped(|ui| {
                                                 for (ti, tlbl) in [
@@ -1527,6 +2066,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                             ui.horizontal_wrapped(|ui| {
                                                                 for (id, lbl) in [
                                                                     ("nebula", "Nebula"),
+                                                                    ("aurora", "Aurora Boreal"),
                                                                     ("grid", "Retícula Linux"),
                                                                     ("horizon", "Horizonte"),
                                                                     ("obsidian", "Obsidiana"),
@@ -1738,10 +2278,19 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
                                                             ui.add_space(8.0);
                                                             for pr in &profiles_snapshot {
+                                                                let pr_avatar = profile_avatars
+                                                                    .iter()
+                                                                    .find(|(uid, _)| *uid == pr.user_id)
+                                                                    .map(|(_, u)| u.as_str())
+                                                                    .unwrap_or("");
                                                                 elevated_frame(p).show(ui, |ui| {
                                                                     ui.horizontal_wrapped(|ui| {
-                                                                        avatar_badge(
+                                                                        avatar_widget(
                                                                             ui,
+                                                                            rt_ref,
+                                                                            srv_ref,
+                                                                            tok_ref,
+                                                                            pr_avatar,
                                                                             &pr.display_name,
                                                                             p.accent_primary,
                                                                             28.0,
@@ -1907,7 +2456,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     });
             });
 
-        if ptr_pressed_inside || focus_win_id == Some(win.id) {
+        if is_active || ptr_pressed_inside || focus_win_id == Some(win.id) {
             ui.ctx().move_to_top(area_ret.response.layer_id);
         }
     }
@@ -1918,54 +2467,179 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         }
     }
 
-    // 4. Taskbar (Windows 11 + Linux Panel Hybrid)
+    // Desktop right-click context menu trigger (when clicking empty desktop)
+    if let Some(ptr_pos) = ctx.input(|i| i.pointer.interact_pos()) {
+        if work_area.contains(ptr_pos) && !app.aexos_start_menu {
+            let over_win = app
+                .aexos_windows
+                .iter()
+                .any(|w| !w.minimized && if w.maximized { work_area } else { w.rect }.contains(ptr_pos));
+            if !over_win && ctx.input(|i| i.pointer.secondary_clicked()) {
+                ctx.data_mut(|d| d.insert_temp(ctx_menu_id, ptr_pos));
+            } else if !over_win && ctx.input(|i| i.pointer.primary_clicked()) {
+                let open_ctx = ctx.data(|d| d.get_temp::<Pos2>(ctx_menu_id));
+                if let Some(cpos) = open_ctx {
+                    let crect = Rect::from_min_size(cpos, Vec2::new(220.0, 260.0));
+                    if !crect.contains(ptr_pos) {
+                        ctx.data_mut(|d| d.remove::<Pos2>(ctx_menu_id));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(raw_pos) = ctx.data(|d| d.get_temp::<Pos2>(ctx_menu_id)) {
+        let menu_w = 216.0_f32;
+        let menu_h = 278.0_f32;
+        let clamped_pos = Pos2::new(
+            raw_pos.x.min((work_area.max.x - menu_w - 8.0).max(work_area.min.x + 8.0)),
+            raw_pos.y.min((work_area.max.y - menu_h - 8.0).max(work_area.min.y + 8.0)),
+        );
+        let mut close_ctx_menu = false;
+        egui::Area::new(egui::Id::new("aexos_desktop_ctx_menu"))
+            .fixed_pos(clamped_pos)
+            .order(egui::Order::Foreground)
+            .show(&ctx, |ui| {
+                elevated_frame(p)
+                    .fill(p.bg_surface.gamma_multiply(0.98))
+                    .stroke(Stroke::new(1.2_f32, p.border_strong))
+                    .rounding(Rounding::same(12.0_f32))
+                    .shadow(crate::theme::surface_shadow(p))
+                    .show(ui, |ui| {
+                        ui.set_width(menu_w);
+                        if svg_button(ui, p, AppIcon::PlaygroundTerminal, "Nueva Terminal").clicked() {
+                            open_app = Some(AexOsAppType::Terminal);
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(ui, p, AppIcon::AexosNotes, "Nuevo Bloc de Notas").clicked() {
+                            open_app = Some(AexOsAppType::Notepad);
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(ui, p, AppIcon::CanvasPen, "Abrir Paint Studio").clicked() {
+                            open_app = Some(AexOsAppType::Paint);
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(ui, p, AppIcon::AexosFolder, "Abrir Explorador").clicked() {
+                            open_app = Some(AexOsAppType::Explorer);
+                            close_ctx_menu = true;
+                        }
+                        ui.separator();
+                        if svg_button(ui, p, AppIcon::AexosAppsGrid, "Organizar (Mosaico)").clicked() {
+                            tile_windows = true;
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(ui, p, AppIcon::AexosDesktop, "Mostrar escritorio").clicked() {
+                            toggle_show_desktop = true;
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(ui, p, AppIcon::AexosWallpaper, "Cambiar fondo").clicked() {
+                            let wps = ["nebula", "aurora", "grid", "horizon", "obsidian"];
+                            let cur_i = wps.iter().position(|w| *w == active_wp).unwrap_or(0);
+                            set_wallpaper = Some(wps[(cur_i + 1) % wps.len()].to_string());
+                            close_ctx_menu = true;
+                        }
+                        if svg_button(
+                            ui,
+                            p,
+                            AppIcon::DocsEye,
+                            if profile_snapshot.show_desktop_icons {
+                                "Ocultar iconos"
+                            } else {
+                                "Mostrar iconos"
+                            },
+                        )
+                        .clicked()
+                        {
+                            toggle_desktop_icons = true;
+                            close_ctx_menu = true;
+                        }
+                        ui.separator();
+                        if svg_button(ui, p, AppIcon::AexosSettings, "Ajustes de aexOS").clicked() {
+                            open_app = Some(AexOsAppType::Settings);
+                            close_ctx_menu = true;
+                        }
+                        if svg_danger_button(ui, p, AppIcon::ShellLock, "Bloquear sesión").clicked() {
+                            lock_session = true;
+                            close_ctx_menu = true;
+                        }
+                    });
+            });
+        if close_ctx_menu {
+            ctx.data_mut(|d| d.remove::<Pos2>(ctx_menu_id));
+        }
+    }
+
+    // 4. Taskbar (Windows 11 + Linux Panel Hybrid in Foreground layer so windows never overlap)
     let taskbar_rect = Rect::from_min_size(
         Pos2::new(area.min.x, area.max.y - taskbar_h),
         Vec2::new(area.width(), taskbar_h),
     );
-    let taskbar_resp = ui.allocate_rect(taskbar_rect, egui::Sense::hover());
-    painter.rect_filled(
-        taskbar_resp.rect,
-        Rounding::ZERO,
-        p.bg_base.gamma_multiply(0.95),
-    );
-    painter.line_segment(
-        [
-            taskbar_resp.rect.min,
-            Pos2::new(taskbar_resp.rect.max.x, taskbar_resp.rect.min.y),
-        ],
-        Stroke::new(1.0_f32, p.border_strong),
-    );
+    egui::Area::new(egui::Id::new("aexos_taskbar_area"))
+        .fixed_pos(taskbar_rect.min)
+        .order(egui::Order::Foreground)
+        .show(&ctx, |ui| {
+            ui.set_min_size(taskbar_rect.size());
+            ui.set_max_size(taskbar_rect.size());
+            let tb_painter = ui.painter();
+            tb_painter.rect_filled(
+                taskbar_rect,
+                Rounding::ZERO,
+                p.bg_base.gamma_multiply(0.96),
+            );
+            tb_painter.line_segment(
+                [
+                    taskbar_rect.min,
+                    Pos2::new(taskbar_rect.max.x, taskbar_rect.min.y),
+                ],
+                Stroke::new(1.0_f32, p.border_strong),
+            );
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                ui.add_space(10.0);
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(taskbar_rect), |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-            ui.add_space(10.0);
-
-            let start_btn = egui::Button::new(
-                egui::RichText::new("❖ Inicio")
-                    .strong()
-                    .color(if app.aexos_start_menu {
-                        crate::theme::contrast_fg(p.accent_primary)
-                    } else {
-                        p.text_primary
-                    }),
-            )
-            .fill(if app.aexos_start_menu {
-                p.accent_primary
-            } else {
-                p.bg_elevated
-            })
-            .stroke(Stroke::new(1.0_f32, p.border_strong))
-            .rounding(Rounding::same(8.0_f32))
-            .min_size(Vec2::new(76.0, 32.0));
-            let s_resp = ui.add(start_btn);
-            if s_resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if s_resp.clicked() {
-                app.aexos_start_menu = !app.aexos_start_menu;
-            }
+                let (start_rect, s_resp) =
+                    ui.allocate_exact_size(Vec2::new(84.0, 32.0), egui::Sense::click());
+                let start_bg = if app.aexos_start_menu {
+                    p.accent_primary
+                } else if s_resp.hovered() {
+                    p.bg_surface
+                } else {
+                    p.bg_elevated
+                };
+                let start_fg = if app.aexos_start_menu {
+                    crate::theme::contrast_fg(p.accent_primary)
+                } else {
+                    p.text_primary
+                };
+                ui.painter().rect_filled(start_rect, Rounding::same(8.0_f32), start_bg);
+                ui.painter().rect_stroke(
+                    start_rect,
+                    Rounding::same(8.0_f32),
+                    Stroke::new(1.0_f32, p.border_strong),
+                );
+                let emblem_r = Rect::from_min_size(
+                    Pos2::new(start_rect.min.x + 11.0, start_rect.center().y - 6.0),
+                    Vec2::splat(12.0),
+                );
+                paint_os_emblem(
+                    ui.painter(),
+                    emblem_r,
+                    if app.aexos_start_menu { start_fg } else { p.accent_primary },
+                );
+                ui.painter().text(
+                    Pos2::new(start_rect.min.x + 29.0, start_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Inicio",
+                    egui::FontId::proportional(13.0),
+                    start_fg,
+                );
+                if s_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if s_resp.clicked() {
+                    app.aexos_start_menu = !app.aexos_start_menu;
+                    ctx.data_mut(|d| d.remove::<Pos2>(ctx_menu_id));
+                }
 
             ui.separator();
 
@@ -2058,6 +2732,29 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 {
                     lock_session = true;
                 }
+                if svg_square_button(
+                    ui,
+                    p,
+                    AppIcon::AexosDesktop,
+                    false,
+                    "Mostrar escritorio (minimizar/restaurar todo)",
+                )
+                .clicked()
+                {
+                    toggle_show_desktop = true;
+                }
+                if !app.aexos_windows.is_empty()
+                    && svg_square_button(
+                        ui,
+                        p,
+                        AppIcon::AexosAppsGrid,
+                        false,
+                        "Organizar ventanas en mosaico",
+                    )
+                    .clicked()
+                {
+                    tile_windows = true;
+                }
                 if !app.offline_mode
                     && app.token.is_some()
                     && svg_square_button(
@@ -2113,7 +2810,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.set_max_height(menu_h);
 
                         ui.horizontal(|ui| {
-                            ui.heading("❖ aexOS");
+                            let (_, er) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                            paint_os_emblem(ui.painter(), er, p.accent_primary);
+                            ui.heading("aexOS");
                             badge_pill(
                                 ui,
                                 "Win/Linux Shell",
@@ -2210,8 +2909,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
                         ui.separator();
                         ui.horizontal(|ui| {
-                            avatar_badge(
+                            avatar_widget(
                                 ui,
+                                rt_ref,
+                                srv_ref,
+                                tok_ref,
+                                &active_avatar_url,
                                 &profile_snapshot.display_name,
                                 p.accent_primary,
                                 26.0,
@@ -2357,7 +3060,46 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         match verb {
             "" => {}
             "help" => {
-                out_lines.push("Comandos: help, neofetch, whoami, id, uname, ls, cat <f>, touch <f>, rm <f>, echo <txt> > <f>, open <app>, ps, kill <pid>, date, clear, lock, crash, exit".to_string());
+                out_lines.push("Comandos: help, neofetch, whoami, id, uname, uptime, history, ls, cat <f>, touch <f>, rm <f>, echo <txt> > <f>, open <app>, paint, tile, aris <consulta>, ps, kill <pid>, date, clear, lock, crash, exit".to_string());
+            }
+            "uptime" => {
+                let secs = ctx.input(|i| i.time) as u64;
+                let h = secs / 3600;
+                let m = (secs % 3600) / 60;
+                let s = secs % 60;
+                out_lines.push(format!("up {:02}:{:02}:{:02}, {wins_count} procesos activos", h, m, s));
+            }
+            "history" => {
+                let hist = app
+                    .aexos_windows
+                    .iter()
+                    .find(|w| w.id == wid)
+                    .map(|w| w.terminal_history.clone())
+                    .unwrap_or_default();
+                if hist.is_empty() {
+                    out_lines.push("(sin historial aún)".to_string());
+                } else {
+                    for (i, cmd_h) in hist.iter().enumerate() {
+                        out_lines.push(format!("  {:>2}  {cmd_h}", i + 1));
+                    }
+                }
+            }
+            "paint" => {
+                open_app = Some(AexOsAppType::Paint);
+                out_lines.push("Iniciando Paint Studio...".to_string());
+            }
+            "tile" => {
+                tile_windows = true;
+                out_lines.push("Organizando ventanas en mosaico.".to_string());
+            }
+            "aris" => {
+                if arg.is_empty() {
+                    nav_target = Some(Route::Aris);
+                    out_lines.push("Abriendo Aris IA...".to_string());
+                } else {
+                    aris_prompt_cmd = Some(arg.to_string());
+                    out_lines.push(format!("Enviando consulta a Aris IA: {arg}"));
+                }
             }
             "whoami" => out_lines.push(format!("@{}", profile_snapshot.username)),
             "id" => out_lines.push(format!(
@@ -2476,6 +3218,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     "notes" | "notepad" | "notas" => Some(AexOsAppType::Notepad),
                     "tasks" | "htop" | "procesos" => Some(AexOsAppType::TaskManager),
                     "calc" | "calculadora" => Some(AexOsAppType::Calculator),
+                    "paint" | "dibujo" | "canvas" => Some(AexOsAppType::Paint),
                     "settings" | "ajustes" => Some(AexOsAppType::Settings),
                     _ => app_from_id(arg),
                 };
@@ -2483,7 +3226,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     open_app = Some(target_app);
                     out_lines.push(format!("Iniciando {}...", app_meta(target_app).name));
                 } else {
-                    out_lines.push("Uso: open <files|terminal|notes|tasks|calc|settings>".to_string());
+                    out_lines.push("Uso: open <files|terminal|notes|tasks|calc|paint|settings>".to_string());
                 }
             }
             "neofetch" => {
@@ -2704,6 +3447,71 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         }
     }
 
+    if toggle_show_desktop && !app.aexos_windows.is_empty() {
+        let all_min = app.aexos_windows.iter().all(|w| w.minimized);
+        for w in &mut app.aexos_windows {
+            w.minimized = !all_min;
+        }
+    }
+    if tile_windows {
+        let visible_ids: Vec<usize> = app
+            .aexos_windows
+            .iter()
+            .filter(|w| !w.minimized)
+            .map(|w| w.id)
+            .collect();
+        let n = visible_ids.len();
+        if n > 0 {
+            let cols = if n == 1 {
+                1
+            } else if n <= 4 && work_area.width() >= 600.0 {
+                2
+            } else {
+                3.min(n)
+            };
+            let rows = n.div_ceil(cols);
+            let pad = 10.0_f32;
+            let cell_w = ((work_area.width() - pad * (cols as f32 + 1.0)) / cols as f32).max(240.0);
+            let cell_h = ((work_area.height() - pad * (rows as f32 + 1.0)) / rows as f32).max(180.0);
+            for (slot, wid) in visible_ids.iter().enumerate() {
+                if let Some(w) = app.aexos_windows.iter_mut().find(|w| w.id == *wid) {
+                    let c = slot % cols;
+                    let r = slot / cols;
+                    w.maximized = false;
+                    w.rect = clamp_rect_to_area(
+                        Rect::from_min_size(
+                            Pos2::new(
+                                work_area.min.x + pad + (c as f32) * (cell_w + pad),
+                                work_area.min.y + pad + (r as f32) * (cell_h + pad),
+                            ),
+                            Vec2::new(cell_w, cell_h),
+                        ),
+                        work_area,
+                        Vec2::new(240.0, 180.0),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(prompt) = aris_prompt_cmd {
+        if !app.offline_mode && app.token.is_some() {
+            let auto_title: String = prompt.chars().take(42).collect();
+            app.aris_busy = true;
+            app.aris_error = None;
+            app.aris_pending_prompt = Some(prompt);
+            spawn_aris_create_chat(
+                &app.rt,
+                app.tx.clone(),
+                ctx.clone(),
+                app.server_url.clone(),
+                app.token.clone(),
+                Some(auto_title),
+            );
+        } else {
+            app.aris_draft = prompt;
+        }
+        app.navigate_to(&ctx, Route::Aris);
+    }
     if lock_session {
         app.aexos_unlocked = false;
         app.aexos_start_menu = false;
@@ -2769,8 +3577,10 @@ fn show_lock_screen(
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_rect), |ui| {
         ui.horizontal_centered(|ui| {
             ui.add_space(14.0);
+            let (_, er) = ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
+            paint_os_emblem(ui.painter(), er, p.accent_primary);
             ui.label(
-                egui::RichText::new("❖ aexOS Kernel 2.5 LTS · GDM/Win11 Security")
+                egui::RichText::new("aexOS Kernel 2.5 LTS · GDM/Win11 Security")
                     .small()
                     .color(p.text_secondary),
             );
@@ -2808,8 +3618,11 @@ fn show_lock_screen(
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.add_space(4.0);
+                            let (_, lr) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                            paint_os_emblem(ui.painter(), lr, p.accent_primary);
+                            ui.add_space(4.0);
                             ui.heading(
-                                egui::RichText::new("❖ aexOS")
+                                egui::RichText::new("aexOS")
                                     .size(24.0)
                                     .strong()
                                     .color(p.accent_primary),
@@ -2834,8 +3647,20 @@ fn show_lock_screen(
                             );
                             ui.add_space(4.0);
                             let profiles_clone = app.aexos_profiles.clone();
+                            let lock_avatars: Vec<(i64, String)> = profiles_clone
+                                .iter()
+                                .map(|pr| (pr.user_id, profile_avatar_url(app, &pr.username, pr.user_id)))
+                                .collect();
+                            let lock_rt = &app.rt;
+                            let lock_srv = app.server_url.as_str();
+                            let lock_tok = app.token.as_deref();
                             for pr in profiles_clone {
                                 let is_sel = pr.user_id == selected_uid;
+                                let pr_avatar = lock_avatars
+                                    .iter()
+                                    .find(|(uid, _)| *uid == pr.user_id)
+                                    .map(|(_, u)| u.as_str())
+                                    .unwrap_or("");
                                 elevated_frame(p)
                                     .fill(if is_sel {
                                         p.accent_primary.gamma_multiply(0.14)
@@ -2852,8 +3677,12 @@ fn show_lock_screen(
                                     ))
                                     .show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            avatar_badge(
+                                            avatar_widget(
                                                 ui,
+                                                lock_rt,
+                                                lock_srv,
+                                                lock_tok,
+                                                pr_avatar,
                                                 &pr.display_name,
                                                 p.accent_primary,
                                                 30.0,

@@ -365,6 +365,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/aextube/videos/:id/react", post(handlers::aextube::api_react_video))
         .route("/api/aextube/videos/:id/view", post(handlers::aextube::api_view_video))
         .route("/api/aextube/videos/:id", delete(handlers::aextube::api_delete_video))
+        .route("/api/aextube/videos/:id/thumb", get(handlers::aextube::api_video_thumb))
         .route("/api/aextube/channels/:author/subscribe", post(handlers::aextube::api_toggle_subscribe))
         // ===== Sistema de Temas + Onboarding =====
         .route("/tema", get(handlers::theme::tema_page))

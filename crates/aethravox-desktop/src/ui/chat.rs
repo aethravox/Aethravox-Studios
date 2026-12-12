@@ -14,8 +14,8 @@ use crate::api::{
 };
 use crate::app::AethravoxApp;
 use crate::assets::{
-    remote_image_preview, svg_button, svg_danger_button, svg_image, svg_primary_button,
-    svg_square_button, AppIcon,
+    is_image_filename_or_mime, local_image_preview, remote_image_preview, svg_button,
+    svg_danger_button, svg_image, svg_primary_button, svg_square_button, AppIcon,
 };
 use crate::theme::{
     avatar_badge, badge_pill, contrast_fg, danger_button, elevated_frame, paint_ambient_glow,
@@ -115,10 +115,17 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     app.chat_group_img_dropped_name = None;
                     app.chat_group_img_dropped_bytes = None;
                 }
-            } else if app.chat_attach_open {
+            } else {
+                let mime = f.mime.clone();
                 if let Some(bytes) = f.bytes {
+                    let looks_img = is_image_filename_or_mime(&f.name, &mime)
+                        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+                        || bytes.starts_with(b"GIF8")
+                        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP");
+                    app.chat_attach_is_image = looks_img;
                     let name = if f.name.is_empty() {
-                        if app.chat_attach_is_image {
+                        if looks_img {
                             "imagen.png".to_string()
                         } else {
                             "archivo.bin".to_string()
@@ -128,10 +135,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     };
                     app.chat_attach_dropped_name = Some(name);
                     app.chat_attach_dropped_bytes = Some(bytes.to_vec());
+                    app.chat_attach_open = true;
                 } else if let Some(path) = f.path {
-                    app.chat_attach_path = path.display().to_string();
+                    let path_str = path.display().to_string();
+                    app.chat_attach_is_image = is_image_filename_or_mime(&path_str, &mime);
+                    app.chat_attach_path = path_str;
                     app.chat_attach_dropped_name = None;
                     app.chat_attach_dropped_bytes = None;
+                    app.chat_attach_open = true;
                 }
             }
         }
@@ -601,37 +612,28 @@ fn render_message_content(
         .or_else(|| content.strip_prefix("[IMAGE]"))
     {
         let resolved = resolve_media_url(server_url, url);
-        egui::Frame::none()
-            .fill(p.bg_base)
-            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .rounding(Rounding::same(10.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 8.0))
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    let img_resp = remote_image_preview(
-                        ui,
-                        rt,
-                        server_url,
-                        token,
-                        &resolved,
-                        egui::vec2(240.0, 175.0),
-                        8.0_f32,
-                        p,
-                    );
-                    if img_resp.is_some_and(|r| r.clicked()) {
-                        *open_lightbox = Some(("Imagen en chat".to_string(), resolved.clone()));
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if svg_button(ui, p, AppIcon::DocsEye, "Ampliar").clicked() {
-                            *open_lightbox = Some(("Imagen en chat".to_string(), resolved.clone()));
-                        }
-                        if svg_button(ui, p, AppIcon::DocsDownload, "Abrir ↗").clicked() {
-                            *open_media_url = Some(resolved);
-                        }
-                    });
-                });
-            });
+        let img_resp = remote_image_preview(
+            ui,
+            rt,
+            server_url,
+            token,
+            &resolved,
+            egui::vec2(260.0, 210.0),
+            10.0_f32,
+            p,
+        );
+        if let Some(resp) = img_resp {
+            if resp.hovered() {
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    Rounding::same(10.0_f32),
+                    Stroke::new(1.5_f32, p.accent_primary.gamma_multiply(0.85)),
+                );
+            }
+            if resp.on_hover_text("Clic para ampliar").clicked() {
+                *open_lightbox = Some(("Imagen en chat".to_string(), resolved));
+            }
+        }
     } else if let Some(rest) = content.strip_prefix("[VOICE]") {
         let (url, dur) = rest.rsplit_once(':').unwrap_or((rest, ""));
         egui::Frame::none()
@@ -656,6 +658,7 @@ fn render_message_content(
     } else if let Some(rest) = content.strip_prefix("[FILE]") {
         let parts: Vec<&str> = rest.splitn(4, ':').collect();
         let url = parts.first().copied().unwrap_or(rest);
+        let mime = parts.get(2).copied().unwrap_or("");
         let name = parts
             .get(1)
             .copied()
@@ -672,6 +675,26 @@ fn render_message_content(
                 }
             })
             .unwrap_or_default();
+        let resolved = resolve_media_url(server_url, url);
+        if is_image_filename_or_mime(name, mime) || is_image_filename_or_mime(url, mime) {
+            if let Some(resp) = remote_image_preview(
+                ui,
+                rt,
+                server_url,
+                token,
+                &resolved,
+                egui::vec2(240.0, 180.0),
+                10.0_f32,
+                p,
+            ) {
+                if resp
+                    .on_hover_text(format!("{name}{size_label} · Clic para ampliar"))
+                    .clicked()
+                {
+                    *open_lightbox = Some((name.to_string(), resolved.clone()));
+                }
+            }
+        }
         egui::Frame::none()
             .fill(p.bg_base)
             .stroke(Stroke::new(1.0_f32, p.border_subtle))
@@ -682,7 +705,7 @@ fn render_message_content(
                     ui.add(svg_image(AppIcon::DocsFile, 16.0, p.accent_secondary));
                     ui.label(egui::RichText::new(format!("{name}{size_label}")).strong().small());
                     if svg_button(ui, p, AppIcon::DocsDownload, "Descargar").clicked() {
-                        *open_media_url = Some(resolve_media_url(server_url, url));
+                        *open_media_url = Some(resolved);
                     }
                 });
             });
@@ -1317,15 +1340,82 @@ fn show_chat_pane(
                                             }
                                         }
                                     });
+                                    if let (Some(fname), Some(bytes)) = (
+                                        app.chat_attach_dropped_name.as_deref(),
+                                        app.chat_attach_dropped_bytes.as_deref(),
+                                    ) {
+                                        if app.chat_attach_is_image || is_image_filename_or_mime(fname, "") {
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                let _ = local_image_preview(
+                                                    ui,
+                                                    fname,
+                                                    bytes,
+                                                    egui::vec2(140.0, 96.0),
+                                                    8.0_f32,
+                                                );
+                                                let kb = (bytes.len() / 1024).max(1);
+                                                ui.label(
+                                                    egui::RichText::new(format!("{fname} · {kb} KB"))
+                                                        .small()
+                                                        .color(p.text_muted),
+                                                );
+                                            });
+                                        }
+                                    } else {
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        {
+                                            let p_trim = app.chat_attach_path.trim().to_string();
+                                            if !p_trim.is_empty() && is_image_filename_or_mime(&p_trim, "") {
+                                                if let Ok(meta) = std::fs::metadata(&p_trim) {
+                                                    if meta.is_file() && meta.len() > 0 && meta.len() <= 5 * 1024 * 1024 {
+                                                        if let Ok(bytes) = std::fs::read(&p_trim) {
+                                                            ui.add_space(4.0);
+                                                            let fname = std::path::Path::new(&p_trim)
+                                                                .file_name()
+                                                                .and_then(|s| s.to_str())
+                                                                .unwrap_or("imagen.png");
+                                                            ui.horizontal(|ui| {
+                                                                let _ = local_image_preview(
+                                                                    ui,
+                                                                    fname,
+                                                                    &bytes,
+                                                                    egui::vec2(140.0, 96.0),
+                                                                    8.0_f32,
+                                                                );
+                                                                ui.label(
+                                                                    egui::RichText::new(format!(
+                                                                        "{fname} · {} KB",
+                                                                        (bytes.len() / 1024).max(1)
+                                                                    ))
+                                                                    .small()
+                                                                    .color(p.text_muted),
+                                                                );
+                                                            });
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     ui.add_space(4.0);
                                     ui.horizontal_wrapped(|ui| {
                                         #[cfg(not(target_arch = "wasm32"))]
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut app.chat_attach_path)
-                                                .margin(egui::Margin::symmetric(10.0, 7.0))
-                                                .desired_width((ui.available_width() - 155.0).max(130.0))
-                                                .hint_text("Ruta local o arrastra archivo aquí…"),
-                                        );
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut app.chat_attach_path)
+                                                    .margin(egui::Margin::symmetric(10.0, 7.0))
+                                                    .desired_width((ui.available_width() - 155.0).max(130.0))
+                                                    .hint_text("Ruta local o arrastra archivo aquí…"),
+                                            )
+                                            .changed()
+                                        {
+                                            let trimmed = app.chat_attach_path.trim();
+                                            if !trimmed.is_empty() {
+                                                app.chat_attach_is_image =
+                                                    is_image_filename_or_mime(trimmed, "");
+                                            }
+                                        }
                                         #[cfg(target_arch = "wasm32")]
                                         ui.label(
                                             egui::RichText::new(

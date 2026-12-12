@@ -390,6 +390,77 @@ pub async fn api_delete_video(
             let _ = std::fs::remove_file(format!("{}/{}", MEDIA_DIR, fname));
         }
     }
+    let _ = std::fs::remove_file(format!("{}/thumbs/{}.jpg", MEDIA_DIR, video_id));
 
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+pub async fn serve_video_thumb(state: &AppState, video_id: i64) -> Response {
+    use axum::http::{header, StatusCode};
+
+    let row: Option<(String,)> = sqlx::query_as("SELECT file_path FROM aextube_videos WHERE id = ?")
+        .bind(video_id)
+        .fetch_optional(&state.db.pool)
+        .await
+        .unwrap_or(None);
+
+    let Some((file_path,)) = row else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(fname) = file_path.strip_prefix("/aextube/media/") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if fname.contains("..") || fname.contains('/') || fname.contains('\\') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let video_disk = format!("{}/{}", MEDIA_DIR, fname);
+    if !std::path::Path::new(&video_disk).is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let thumb_dir = format!("{}/thumbs", MEDIA_DIR);
+    let thumb_path = format!("{}/{}.jpg", thumb_dir, video_id);
+    if !std::path::Path::new(&thumb_path).is_file() {
+        let _ = std::fs::create_dir_all(&thumb_dir);
+        let vd = video_disk.clone();
+        let tp = thumb_path.clone();
+        let ok = tokio::task::spawn_blocking(move || {
+            let status = std::process::Command::new("ffmpeg")
+                .args([
+                    "-y", "-ss", "0.2", "-i", &vd, "-vframes", "1", "-vf",
+                    "scale=480:-2", "-q:v", "4", &tp,
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            matches!(status, Ok(s) if s.success()) && std::path::Path::new(&tp).is_file()
+        })
+        .await
+        .unwrap_or(false);
+        if !ok {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+
+    match tokio::fs::read(&thumb_path).await {
+        Ok(bytes) if !bytes.is_empty() => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub async fn api_video_thumb(
+    State(state): State<AppState>,
+    AuthUser(_user): AuthUser,
+    Path(video_id): Path<i64>,
+) -> Response {
+    serve_video_thumb(&state, video_id).await
 }

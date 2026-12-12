@@ -228,6 +228,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/api/v1/aextube/videos/:id/view", post(aextube_view))
         .route("/api/v1/aextube/videos/:id", delete(aextube_delete))
+        .route("/api/v1/aextube/videos/:id/thumb", get(aextube_thumb))
         .route(
             "/api/v1/aextube/channels/:author/subscribe",
             post(aextube_subscribe),
@@ -2700,7 +2701,19 @@ async fn aextube_delete(
             let _ = std::fs::remove_file(format!("data/aextube/{fname}"));
         }
     }
+    let _ = std::fs::remove_file(format!("data/aextube/thumbs/{video_id}.jpg"));
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+async fn aextube_thumb(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(video_id): Path<i64>,
+) -> Response {
+    if let Err(resp) = require_bearer_user(&state, &headers).await {
+        return resp;
+    }
+    crate::handlers::aextube::serve_video_thumb(&state, video_id).await
 }
 
 // ===================== aexOS =====================

@@ -259,6 +259,8 @@ pub struct AethravoxApp {
     // aexTube state
     pub videos: Vec<VideoDto>,
     pub aextube_filter: String,
+    pub aextube_search: String,
+    pub aextube_active_video_id: Option<i64>,
     pub aextube_error: Option<String>,
     pub aextube_upload_open: bool,
     pub aextube_up_title: String,
@@ -722,6 +724,8 @@ impl AethravoxApp {
             public_profile_error: None,
             videos: demo_videos(),
             aextube_filter: "all".to_string(),
+            aextube_search: String::new(),
+            aextube_active_video_id: None,
             aextube_error: None,
             aextube_upload_open: false,
             aextube_up_title: String::new(),
@@ -1339,6 +1343,8 @@ impl AethravoxApp {
         self.public_profile_modal = None;
         self.public_profile_error = None;
         self.aextube_upload_open = false;
+        self.aextube_active_video_id = None;
+        self.aextube_search.clear();
         self.aextube_up_busy = false;
         self.aextube_up_dropped_name = None;
         self.aextube_up_dropped_bytes = None;
