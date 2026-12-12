@@ -32,7 +32,7 @@
             <div class="auth-domain-row" aria-label="Dominios permitidos">
                 <span class="muted small">Dominios válidos:</span>
                 <button type="button" class="auth-domain-btn" data-fill-email="email" data-domain="aethra.sac">@aethra.sac</button>
-                <button type="button" class="auth-domain-btn" data-fill-email="email" data-domain="shadow.sac">@shadow.sac</button>
+                <button type="button" class="auth-domain-btn" data-fill-email="email" data-domain="nexa.sac">@nexa.sac</button>
                 <button type="button" class="auth-domain-btn" data-fill-email="email" data-domain="cents.sac">@cents.sac</button>
             </div>
             <div class="auth-inline-error" id="email-domain-err" hidden></div>
@@ -44,7 +44,7 @@
         <div class="input-group">
             <label for="correo_interno">Correo interno secundario (opcional)</label>
             <input type="text" id="correo_interno" name="correo_interno" autocomplete="off"
-                   placeholder="p.ej. tu_usuario@shadow.sac">
+                   placeholder="p.ej. tu_usuario@nexa.sac">
             <div class="auth-inline-error" id="interno-domain-err" hidden></div>
             <p class="muted small" style="margin-top:4px;">
                 Si tienes otro buzón interno de AethraMail, vincúlalo ahora para recibir enlaces de recuperación.
@@ -89,7 +89,7 @@
 
 <script>
 (function() {
-    var ALLOWED = ['aethra.sac', 'shadow.sac', 'cents.sac'];
+    var ALLOWED = ['aethra.sac', 'nexa.sac', 'cents.sac'];
     function validateInternal(val) {
         var v = (val || '').trim().toLowerCase();
         if (!v) return '';
@@ -97,10 +97,10 @@
         if (at <= 0 || v.indexOf('@', at + 1) !== -1) return 'Introduce una dirección válida (usuario@aethra.sac).';
         var dom = v.slice(at + 1);
         if (dom === 'gmail.com' || dom === 'googlemail.com') {
-            return 'No se admite Gmail ni correos externos. Usa @aethra.sac, @shadow.sac o @cents.sac.';
+            return 'No se admite Gmail ni correos externos. Usa @aethra.sac, @nexa.sac o @cents.sac.';
         }
         if (ALLOWED.indexOf(dom) === -1) {
-            return 'Dominio no admitido. Solo se permiten @aethra.sac, @shadow.sac o @cents.sac.';
+            return 'Dominio no admitido. Solo se permiten @aethra.sac, @nexa.sac o @cents.sac.';
         }
         return '';
     }

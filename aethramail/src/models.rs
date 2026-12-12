@@ -15,7 +15,7 @@ pub struct EmailAccount {
 }
 
 impl EmailAccount {
-    /// Dirección completa: "alice@shadow.sac".
+    /// Dirección completa: "alice@nexa.sac".
     pub fn full(&self) -> String {
         format!("{}@{}", self.address, self.domain)
     }
@@ -33,7 +33,7 @@ pub struct Email {
     pub created_at: String,
 }
 
-/// Trocea "alice@shadow.sac" en ("alice", "shadow.sac").
+/// Trocea "alice@nexa.sac" en ("alice", "nexa.sac").
 /// Devuelve None si no tiene exactamente un '@' o el local está vacío.
 pub fn split_address(full: &str) -> Option<(&str, &str)> {
     let full = full.trim();

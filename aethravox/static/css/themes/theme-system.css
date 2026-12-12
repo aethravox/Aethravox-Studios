@@ -41,15 +41,15 @@
     flex: 1; border-radius: 6px; height: 60%;
 }
 
-/* Aethravox: obsidiana + dorado + cian */
+/* Aethravox: obsidiana + morado neón + plata */
 .theme-preview-aethravox { background: #06030C; }
-.theme-preview-aethravox .tp-header { background: linear-gradient(90deg, #e0a308, #00d4ff); }
-.theme-preview-aethravox .tp-card { background: #16101F; border: 1px solid #e0a30833; }
+.theme-preview-aethravox .tp-header { background: linear-gradient(90deg, #7E22CE, #D8B4FE); box-shadow: 0 0 16px #7E22CE88; }
+.theme-preview-aethravox .tp-card { background: #16101F; border: 1px solid #7E22CE55; }
 
-/* Shadow: obsidiana + morado neón + plata */
-.theme-preview-shadow { background: #06030C; }
-.theme-preview-shadow .tp-header { background: linear-gradient(90deg, #7E22CE, #D8B4FE); box-shadow: 0 0 16px #7E22CE88; }
-.theme-preview-shadow .tp-card { background: #16101F; border: 1px solid #7E22CE55; }
+/* Nexa: obsidiana + dorado + cian */
+.theme-preview-nexa { background: #06030C; }
+.theme-preview-nexa .tp-header { background: linear-gradient(90deg, #e0a308, #00d4ff); }
+.theme-preview-nexa .tp-card { background: #16101F; border: 1px solid #e0a30833; }
 
 /* CommonCents: obsidiana + verde + azul */
 .theme-preview-commoncents { background: #06030C; }

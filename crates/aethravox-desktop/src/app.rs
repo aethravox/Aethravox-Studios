@@ -2182,6 +2182,7 @@ impl AethravoxApp {
                             role: "user".into(),
                             content: prompt.clone(),
                             model: None,
+                            thinking: None,
                             created_at: "Ahora".into(),
                         });
                         spawn_aris_send(
@@ -3090,16 +3091,19 @@ impl eframe::App for AethravoxApp {
                     );
                     ui::sidebar::show_mobile_bottom_bar(self, ui, ctx, &p);
                 });
-        } else {
-            // Left navigation sidebar (240px / 64px colapsado, idéntico a preview-look.css)
-            let side_w = if self.sidebar_collapsed {
-                64.0
+        } else if matches!(self.route, Route::Hub | Route::Settings) {
+            // Sidebar lateral (240px / 64px colapsado), solo en Hub y Ajustes como en web _sidebar.html
+            let side_w = if self.sidebar_collapsed { 64.0 } else { 240.0 };
+            let panel_id = if self.sidebar_collapsed {
+                "left_sidebar_compact"
             } else {
-                240.0
+                "left_sidebar_expanded"
             };
-            egui::SidePanel::left("left_sidebar")
+            egui::SidePanel::left(panel_id)
                 .show_separator_line(false)
                 .resizable(false)
+                .min_width(side_w)
+                .max_width(side_w)
                 .exact_width(side_w)
                 .frame(
                     egui::Frame::none()
@@ -3107,6 +3111,7 @@ impl eframe::App for AethravoxApp {
                         .inner_margin(egui::Margin::symmetric(10.0, 12.0)),
                 )
                 .show(ctx, |ui| {
+                    ui.set_width((side_w - 20.0).max(24.0));
                     ui::sidebar::show_sidebar(self, ui, ctx, &p);
                     let r = ui.max_rect();
                     let x = r.max.x + 9.0;

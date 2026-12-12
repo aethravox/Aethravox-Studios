@@ -703,20 +703,29 @@ async function togglePinChat(chatId) {
     if (data.ok) await loadChats();
 }
 
-async function createNewChat() {
-    const res = await fetch('/api/aris/chats', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'title=Nuevo chat&history_limit=50'
-    });
-    const data = await res.json();
-    if (data.ok) {
-        await loadChats();
-        openChat(data.chat_id, data.title || 'Nuevo chat');
+async function cleanupEmptyActiveChat(nextChatId) {
+    if (!currentChatId || currentChatId === nextChatId || sending) return;
+    const msgCount = document.querySelectorAll('#messages .msg').length;
+    if (msgCount === 0) {
+        const emptyId = currentChatId;
+        try { await fetch('/api/aris/chats/' + emptyId, { method: 'DELETE' }); } catch (_) {}
     }
 }
 
+async function createNewChat() {
+    await cleanupEmptyActiveChat(null);
+    currentChatId = null;
+    const titleEl = document.getElementById('chat-title');
+    if (titleEl) titleEl.textContent = 'Nuevo chat';
+    const messagesDiv = document.getElementById('messages');
+    if (messagesDiv) {
+        messagesDiv.innerHTML = '<div class="aris-welcome" id="aris-welcome"><h2>¿En qué puedo ayudarte?</h2><p>La conversación se guardará cuando envíes tu primer mensaje.</p></div>';
+    }
+    document.getElementById('message-input')?.focus();
+}
+
 async function openChat(chatId, title) {
+    await cleanupEmptyActiveChat(chatId);
     currentChatId = chatId;
     document.getElementById('chat-title').textContent = title;
     document.getElementById('aris-welcome')?.remove();
@@ -970,7 +979,7 @@ async function sendMessage() {
 
     sending = false;
     if (statusTextEl) statusTextEl.textContent = 'En línea · Aris';
-    await loadCredits();
+    await Promise.all([loadChats(), loadCredits()]);
     updateCostUI();
 }
 

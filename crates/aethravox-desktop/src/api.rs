@@ -786,7 +786,7 @@ pub fn spawn_aris_send(
             &base_url,
             &path,
             &token,
-            &ArisSendRequest { content, mode },
+            &ArisSendRequest { content, mode, thinking_level: None },
         )
         .await
         {
@@ -4748,6 +4748,7 @@ pub fn demo_aris_chats() -> (Vec<ArisChatDto>, Vec<ArisMessageDto>) {
             content: "Hola, soy Aris. Estoy lista en el nuevo cliente nativo de Aethravox Studios."
                 .into(),
             model: Some("Aris".into()),
+            thinking: None,
             created_at: "Ahora".into(),
         }],
     )
@@ -4765,8 +4766,8 @@ pub fn demo_friends() -> FriendsPayload {
         }],
         pending: vec![PendingFriendDto {
             id: 3,
-            username: "shadow_dev".into(),
-            display: "Shadow Dev".into(),
+            username: "nexa_dev".into(),
+            display: "Nexa Dev".into(),
         }],
     }
 }

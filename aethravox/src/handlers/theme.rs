@@ -16,7 +16,7 @@ use crate::AppState;
 
 pub const THEMES: &[(&str, &str)] = &[
     ("aethravox", "Aethravox Studios"),
-    ("shadow", "Shadow Studios"),
+    ("nexa", "Nexa Studios"),
     ("commoncents", "CommonCents"),
 ];
 
@@ -47,11 +47,12 @@ pub async fn api_select_theme(
     AuthUser(user): AuthUser,
     Form(form): Form<SelectThemeForm>,
 ) -> Response {
-    if !THEMES.iter().any(|(id, _)| *id == form.theme) {
+    let normalized = if form.theme == "shadow" { "nexa" } else { form.theme.as_str() };
+    if !THEMES.iter().any(|(id, _)| *id == normalized) {
         return Json(serde_json::json!({"error": "tema_invalido"})).into_response();
     }
 
-    match state.db.set_user_theme(user.id, &form.theme).await {
+    match state.db.set_user_theme(user.id, normalized).await {
         Ok(_) => {
             // Marcar onboarding completado (por si venía del panel)
             let _ = sqlx::query(

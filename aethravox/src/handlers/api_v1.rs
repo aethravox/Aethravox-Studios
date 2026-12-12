@@ -1201,6 +1201,12 @@ async fn aris_get_messages(
                 .into_iter()
                 .map(|m| {
                     let is_aris = m.role == "aris" || m.role == "assistant";
+                    let thinking = m
+                        .meta_json
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                        .and_then(|v| v.get("thinking").and_then(|t| t.as_str()).map(|s| s.to_string()))
+                        .filter(|s| !s.trim().is_empty());
                     ArisMessageDto {
                         id: m.id,
                         role: if is_aris {
@@ -1210,10 +1216,11 @@ async fn aris_get_messages(
                         },
                         content: m.content,
                         model: if is_aris {
-                            Some("Aris".to_string())
+                            m.model.filter(|s| !s.trim().is_empty()).or_else(|| Some("Aris".to_string()))
                         } else {
                             None
                         },
+                        thinking,
                         created_at: m.created_at,
                     }
                 })
@@ -1265,9 +1272,47 @@ async fn aris_send_message(
         return json_err(StatusCode::FORBIDDEN, "No autorizado para enviar en este chat.");
     }
 
+    // Rate limiting igual que en web (handlers/aris/mod.rs)
+    let hourly_limit: i64 = crate::db::aris::aris_get_config(&state.db.pool, "hourly_limit")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    let daily_limit: i64 = crate::db::aris::aris_get_config(&state.db.pool, "daily_limit")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(150);
+    match crate::db::aris::aris_rate_limit_check(&state.db.pool, user.id).await {
+        Ok((hourly, daily)) if hourly >= hourly_limit || daily >= daily_limit => {
+            return json_err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Has alcanzado el límite de mensajes de Aris. Intenta más tarde.",
+            );
+        }
+        Err(_) => {
+            return json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "No se pudo verificar el límite de uso de Aris.",
+            );
+        }
+        _ => {}
+    }
+
     let mode = req.mode.api_mode();
     let think = req.mode.think();
-    let thinking_level = if think { "medio" } else { "muy_bajo" };
+    let thinking_level: &str = match req.thinking_level.as_deref().map(str::trim) {
+        Some(lvl @ ("muy_bajo" | "bajo" | "medio" | "alto" | "muy_alto" | "extremo")) => lvl,
+        _ => {
+            if think {
+                "medio"
+            } else {
+                "muy_bajo"
+            }
+        }
+    };
     let cost = compute_aris_credit_cost(mode, think, thinking_level, &[]);
 
     let credits_after = match crate::db::aris::consume_aris_daily_credits(
@@ -1286,6 +1331,14 @@ async fn aris_send_message(
         Err(msg) => return json_err(StatusCode::TOO_MANY_REQUESTS, msg),
     };
 
+    let user_meta_json = serde_json::json!({
+        "mode": mode,
+        "thinking_enabled": think,
+        "thinking_level": thinking_level,
+        "credit_cost": cost,
+    })
+    .to_string();
+
     let user_msg_id = crate::db::aris::add_aris_message_with_meta(
         &state.db.pool,
         chat_id,
@@ -1294,7 +1347,7 @@ async fn aris_send_message(
         &content,
         None,
         None,
-        None,
+        Some(&user_meta_json),
     )
     .await
     .unwrap_or(0);
@@ -1327,8 +1380,19 @@ async fn aris_send_message(
     let mut system_prompt =
         build_core_system_prompt(&state, &user, &lanes, &base_system, &content).await;
     if think {
-        system_prompt
-            .push_str("\n\nMODO DE RAZONAMIENTO: analiza pasos y alternativas equilibradamente.");
+        let depth_hint = match thinking_level {
+            "muy_bajo" => "Pensamiento muy bajo: razona de forma muy breve y concisa.",
+            "bajo" => "Pensamiento bajo: incluye solo el razonamiento esencial.",
+            "medio" => "Pensamiento medio: analiza pasos y alternativas equilibradamente.",
+            "alto" => "Pensamiento alto: analiza en profundidad casos borde y arquitectura.",
+            "muy_alto" => "Pensamiento muy alto: razonamiento exhaustivo paso a paso.",
+            "extremo" => "Pensamiento extremo: análisis máximo y verificación rigurosa.",
+            _ => "",
+        };
+        if !depth_hint.is_empty() {
+            system_prompt.push_str("\n\nMODO DE RAZONAMIENTO: ");
+            system_prompt.push_str(depth_hint);
+        }
     } else if mode == "instantaneo" {
         system_prompt
             .push_str("\n\nMODO INSTANTÁNEO: Responde directo al grano sin rodeos ni relleno.");
@@ -1355,7 +1419,9 @@ async fn aris_send_message(
     let bg_level = thinking_level.to_string();
 
     let bg_task = tokio::spawn(async move {
+        let started_at = std::time::Instant::now();
         let mut full_response = String::new();
+        let mut thinking_response = String::new();
         let mut used_model = String::from("Aris");
         let mut used_provider = String::from("ollama");
 
@@ -1372,11 +1438,28 @@ async fn aris_send_message(
             .await
             {
                 while let Some(item) = stream.next().await {
-                    if let Ok(OllamaStreamItem::Chunk(t)) = item {
-                        full_response.push_str(&t);
+                    match item {
+                        Ok(OllamaStreamItem::Thinking(t)) => thinking_response.push_str(&t),
+                        Ok(OllamaStreamItem::Chunk(t)) => full_response.push_str(&t),
+                        Err(_) => break,
                     }
                 }
             }
+        }
+
+        if !full_response.trim().is_empty() {
+            let _ = crate::db::aris::add_rotation_log(
+                &bg_state.db.pool,
+                "aris_chat",
+                &bg_chat_title,
+                "Aris Local (Ollama)",
+                "server-local",
+                &used_model,
+                "ok",
+                started_at.elapsed().as_millis() as i64,
+                "Respuesta servida por motor local Ollama",
+            )
+            .await;
         }
 
         if full_response.trim().is_empty() {
@@ -1401,6 +1484,20 @@ async fn aris_send_message(
 
         let final_response =
             process_aris_core_actions(&bg_state, &bg_user, &bg_lanes, &full_response).await;
+        let thinking_opt = if thinking_response.trim().is_empty() {
+            None
+        } else {
+            Some(thinking_response)
+        };
+        let asst_meta_json = serde_json::json!({
+            "mode": bg_mode,
+            "thinking_enabled": think,
+            "thinking_level": bg_level,
+            "credit_cost": cost,
+            "thinking": thinking_opt,
+        })
+        .to_string();
+
         let asst_msg_id = crate::db::aris::add_aris_message_with_meta(
             &bg_state.db.pool,
             chat_id,
@@ -1409,17 +1506,17 @@ async fn aris_send_message(
             &final_response,
             Some(&used_model),
             Some(&used_provider),
-            None,
+            Some(&asst_meta_json),
         )
         .await
         .unwrap_or(0);
         let _ = crate::db::aris::purge_aris_history(&bg_state.db.pool, chat_id).await;
         let _ = crate::db::aris::touch_aris_chat(&bg_state.db.pool, chat_id).await;
-        Ok((asst_msg_id, final_response))
+        Ok((asst_msg_id, final_response, used_model, thinking_opt))
     });
 
-    let (asst_msg_id, final_response) = match bg_task.await {
-        Ok(Ok(pair)) => pair,
+    let (asst_msg_id, final_response, used_model, thinking_opt) = match bg_task.await {
+        Ok(Ok(quad)) => quad,
         Ok(Err(msg)) => return json_err(StatusCode::SERVICE_UNAVAILABLE, msg),
         Err(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "Error interno de Aris."),
     };
@@ -1431,13 +1528,15 @@ async fn aris_send_message(
             role: "user".into(),
             content,
             model: None,
+            thinking: None,
             created_at: now_str.clone(),
         },
         assistant_message: ArisMessageDto {
             id: asst_msg_id,
             role: "assistant".into(),
             content: final_response,
-            model: Some("Aris".into()),
+            model: Some(used_model),
+            thinking: thinking_opt,
             created_at: now_str,
         },
         credits: ArisCreditsDto {

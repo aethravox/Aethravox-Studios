@@ -164,15 +164,15 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                     let themes = [
                         (
                             ThemeKind::Aethravox,
-                            "Obsidiana + Dorado + Cian",
-                            Color32::from_rgb(224, 163, 8),
-                            Color32::from_rgb(0, 212, 255),
-                        ),
-                        (
-                            ThemeKind::Shadow,
                             "Obsidiana + Morado Neón + Plata",
                             Color32::from_rgb(147, 51, 234),
                             Color32::from_rgb(216, 180, 254),
+                        ),
+                        (
+                            ThemeKind::Nexa,
+                            "Obsidiana + Dorado + Cian",
+                            Color32::from_rgb(224, 163, 8),
+                            Color32::from_rgb(0, 212, 255),
                         ),
                         (
                             ThemeKind::CommonCents,

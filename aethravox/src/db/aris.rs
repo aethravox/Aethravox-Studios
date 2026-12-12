@@ -60,7 +60,8 @@ pub async fn list_aris_chats_for_user(
                 strftime('%Y-%m-%dT%H:%M:%SZ', c.updated_at) as updated_at
          FROM aris_chats c
          LEFT JOIN aris_chat_members m ON m.chat_id = c.id
-         WHERE c.owner_id = ? OR m.user_id = ?
+         WHERE (c.owner_id = ? OR m.user_id = ?)
+           AND EXISTS (SELECT 1 FROM aris_messages am WHERE am.chat_id = c.id)
          ORDER BY c.pinned DESC, c.updated_at DESC",
     )
     .bind(user_id)

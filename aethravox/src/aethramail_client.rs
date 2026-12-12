@@ -80,7 +80,7 @@ impl AethraMailClient {
     }
 
     /// Envía un correo interno vía la API mTLS de AethraMail.
-    /// `to` debe ser una dirección interna existente (p.ej. "alice@shadow.sac").
+    /// `to` debe ser una dirección interna existente (p.ej. "alice@nexa.sac").
     /// Devuelve Ok(id) si AethraMail lo aceptó, Err con el mensaje en caso contrario.
     pub async fn send_email(&self, to: &str, subject: &str, body: &str) -> Result<i64> {
         let payload = serde_json::json!({

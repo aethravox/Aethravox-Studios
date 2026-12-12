@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum ThemeKind {
     #[default]
     Aethravox,
-    Shadow,
+    #[serde(alias = "shadow")]
+    Nexa,
     CommonCents,
 }
 
@@ -13,7 +14,7 @@ impl ThemeKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             ThemeKind::Aethravox => "aethravox",
-            ThemeKind::Shadow => "shadow",
+            ThemeKind::Nexa => "nexa",
             ThemeKind::CommonCents => "commoncents",
         }
     }
@@ -21,14 +22,14 @@ impl ThemeKind {
     pub fn display_name(&self) -> &'static str {
         match self {
             ThemeKind::Aethravox => "Aethravox Studios",
-            ThemeKind::Shadow => "Shadow Studios",
+            ThemeKind::Nexa => "Nexa Studios",
             ThemeKind::CommonCents => "CommonCents",
         }
     }
 
     pub fn from_key(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
-            "shadow" => ThemeKind::Shadow,
+            "nexa" | "shadow" => ThemeKind::Nexa,
             "commoncents" => ThemeKind::CommonCents,
             _ => ThemeKind::Aethravox,
         }
@@ -210,6 +211,8 @@ pub struct ArisMessageDto {
     pub role: String,
     pub content: String,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub created_at: String,
 }
 
@@ -229,6 +232,8 @@ pub struct ArisCreateChatRequest {
 pub struct ArisSendRequest {
     pub content: String,
     pub mode: ArisMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

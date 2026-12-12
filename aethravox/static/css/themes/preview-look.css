@@ -26,22 +26,6 @@ html[data-theme="aethravox"], html:root {
     --bg-obsidian: #06030C;
     --bg-surface: #0D0818;
     --bg-elevated: #16101F;
-    --border-subtle: #1E1830;
-    --border-strong: #2E2447;
-    --accent-primary: #e0a308;
-    --accent-primary-light: #f4c430;
-    --accent-primary-glow: rgba(224, 163, 8, 0.22);
-    --accent-secondary: #00d4ff;
-    --accent-secondary-light: #67e8f9;
-    --accent-secondary-glow: rgba(0, 212, 255, 0.18);
-    --text-primary: #F8FAFC;
-    --text-secondary: #A1A1AA;
-    --text-muted: #71717A;
-    --status-ok: #16A34A;
-    --status-warn: #D97706;
-    --status-err: #DC2626;
-}
-html[data-theme="shadow"] {
     --border-subtle: #2E1065;
     --border-strong: #4C1D95;
     --accent-primary: #9333EA;
@@ -56,6 +40,25 @@ html[data-theme="shadow"] {
     --status-ok: #00ff88;
     --status-warn: #eab308;
     --status-err: #ff3e3e;
+}
+html[data-theme="nexa"] {
+    --bg-obsidian: #06030C;
+    --bg-surface: #0D0818;
+    --bg-elevated: #16101F;
+    --border-subtle: #1E1830;
+    --border-strong: #2E2447;
+    --accent-primary: #e0a308;
+    --accent-primary-light: #f4c430;
+    --accent-primary-glow: rgba(224, 163, 8, 0.22);
+    --accent-secondary: #00d4ff;
+    --accent-secondary-light: #67e8f9;
+    --accent-secondary-glow: rgba(0, 212, 255, 0.18);
+    --text-primary: #F8FAFC;
+    --text-secondary: #A1A1AA;
+    --text-muted: #71717A;
+    --status-ok: #16A34A;
+    --status-warn: #D97706;
+    --status-err: #DC2626;
 }
 html[data-theme="commoncents"] {
     --border-subtle: #1E293B;
@@ -75,7 +78,7 @@ html[data-theme="commoncents"] {
 }
 
 /* Modo claro (mismos valores que la maqueta) */
-html[data-mode="light"][data-theme="aethravox"], html[data-mode="light"]:root {
+html[data-mode="light"][data-theme="nexa"] {
     --bg-obsidian: #F4F5F8; --bg-surface: #FFFFFF; --bg-elevated: #EAECEF;
     --border-subtle: #E2E5EC; --border-strong: #CBD1DF;
     --accent-primary: #E0A308; --accent-primary-light: #B45309;
@@ -85,7 +88,7 @@ html[data-mode="light"][data-theme="aethravox"], html[data-mode="light"]:root {
     --text-primary: #0F172A; --text-secondary: #475569; --text-muted: #64748B;
     --status-ok: #15803D; --status-warn: #B45309; --status-err: #DC2626;
 }
-html[data-mode="light"][data-theme="shadow"] {
+html[data-mode="light"][data-theme="aethravox"], html[data-mode="light"]:root {
     --bg-obsidian: #F6F3FB; --bg-surface: #FFFFFF; --bg-elevated: #EFE9FA;
     --border-subtle: #E3DAF4; --border-strong: #CBBCE9;
     --accent-primary: #A855F7; --accent-primary-light: #7E22CE;
@@ -890,20 +893,20 @@ html[data-theme] .theme-card.theme-card-active {
 }
 /* Colores/textos de cada tema (sin tocar el backend Rust) */
 .theme-card[data-theme="aethravox"] .sw-1 { --sw: #06030C; } .theme-card[data-theme="aethravox"] .sw-1::after { content: '#06030C'; }
-.theme-card[data-theme="aethravox"] .sw-2 { --sw: #e0a308; } .theme-card[data-theme="aethravox"] .sw-2::after { content: '#e0a308'; }
-.theme-card[data-theme="aethravox"] .sw-3 { --sw: #00d4ff; } .theme-card[data-theme="aethravox"] .sw-3::after { content: '#00d4ff'; }
-.theme-card[data-theme="shadow"] .sw-1 { --sw: #06030C; } .theme-card[data-theme="shadow"] .sw-1::after { content: '#06030C'; }
-.theme-card[data-theme="shadow"] .sw-2 { --sw: #9333EA; } .theme-card[data-theme="shadow"] .sw-2::after { content: '#9333EA'; }
-.theme-card[data-theme="shadow"] .sw-3 { --sw: #D8B4FE; } .theme-card[data-theme="shadow"] .sw-3::after { content: '#D8B4FE'; }
+.theme-card[data-theme="aethravox"] .sw-2 { --sw: #9333EA; } .theme-card[data-theme="aethravox"] .sw-2::after { content: '#9333EA'; }
+.theme-card[data-theme="aethravox"] .sw-3 { --sw: #D8B4FE; } .theme-card[data-theme="aethravox"] .sw-3::after { content: '#D8B4FE'; }
+.theme-card[data-theme="nexa"] .sw-1 { --sw: #06030C; } .theme-card[data-theme="nexa"] .sw-1::after { content: '#06030C'; }
+.theme-card[data-theme="nexa"] .sw-2 { --sw: #e0a308; } .theme-card[data-theme="nexa"] .sw-2::after { content: '#e0a308'; }
+.theme-card[data-theme="nexa"] .sw-3 { --sw: #00d4ff; } .theme-card[data-theme="nexa"] .sw-3::after { content: '#00d4ff'; }
 .theme-card[data-theme="commoncents"] .sw-1 { --sw: #06030C; } .theme-card[data-theme="commoncents"] .sw-1::after { content: '#06030C'; }
 .theme-card[data-theme="commoncents"] .sw-2 { --sw: #22c55e; } .theme-card[data-theme="commoncents"] .sw-2::after { content: '#22c55e'; }
 .theme-card[data-theme="commoncents"] .sw-3 { --sw: #3b82f6; } .theme-card[data-theme="commoncents"] .sw-3::after { content: '#3b82f6'; }
 
-.theme-card[data-theme="aethravox"] .theme-sub::after { content: 'Dorado & Cian sobre Obsidiana'; }
-.theme-card[data-theme="shadow"] .theme-sub::after { content: 'Morado Neón & Plata Cromada'; }
+.theme-card[data-theme="aethravox"] .theme-sub::after { content: 'Morado Neón & Plata Cromada'; }
+.theme-card[data-theme="nexa"] .theme-sub::after { content: 'Dorado & Cian sobre Obsidiana'; }
 .theme-card[data-theme="commoncents"] .theme-sub::after { content: 'Verde Esmeralda & Azul Limpio'; }
-.theme-card[data-theme="aethravox"] .theme-desc::after { content: 'Paleta insignia de Aethravox con contrastes dorados y acentos cian de alta precisión.'; }
-.theme-card[data-theme="shadow"] .theme-desc::after { content: 'Estética nocturna con bordes índigo profundo, acentos púrpura eléctrico y detalles lila.'; }
+.theme-card[data-theme="aethravox"] .theme-desc::after { content: 'Paleta insignia de Aethravox con bordes índigo profundo, acentos púrpura eléctrico y detalles lila.'; }
+.theme-card[data-theme="nexa"] .theme-desc::after { content: 'Paleta de Nexa Studios con contrastes dorados y acentos cian de alta precisión.'; }
 .theme-card[data-theme="commoncents"] .theme-desc::after { content: 'Enfoque nítido y legible con acentos verdes y azules sobre fondo oscuro pizarra.'; }
 
 /* Onboarding (primer ingreso) con la misma estética */

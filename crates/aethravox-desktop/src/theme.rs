@@ -2,7 +2,7 @@ use aethravox_core::{ColorMode, DeviceProfile, ThemeKind};
 use egui::{Color32, FontId, Pos2, Rect, Rounding, Stroke, Style, TextStyle, Vec2, Visuals};
 
 /// Paleta completa de Aethravox Studios sincronizada con `preview-look.css`
-/// (Aethravox, Shadow, CommonCents × modo oscuro / claro).
+/// (Aethravox, Nexa, CommonCents × modo oscuro / claro).
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub bg_base: Color32,
@@ -30,7 +30,7 @@ pub struct Palette {
 impl Palette {
     pub fn from(theme: ThemeKind, mode: ColorMode) -> Self {
         match (theme, mode) {
-            (ThemeKind::Aethravox, ColorMode::Dark) => Self {
+            (ThemeKind::Nexa, ColorMode::Dark) => Self {
                 bg_base: Color32::from_rgb(6, 3, 12),                // #06030C
                 bg_surface: Color32::from_rgb(13, 8, 24),            // #0D0818
                 bg_elevated: Color32::from_rgb(22, 16, 31),          // #16101F
@@ -48,7 +48,7 @@ impl Palette {
                 warning: Color32::from_rgb(217, 119, 6),             // #D97706
                 is_dark: true,
             },
-            (ThemeKind::Shadow, ColorMode::Dark) => Self {
+            (ThemeKind::Aethravox, ColorMode::Dark) => Self {
                 bg_base: Color32::from_rgb(6, 3, 12),
                 bg_surface: Color32::from_rgb(13, 8, 24),
                 bg_elevated: Color32::from_rgb(22, 16, 31),
@@ -84,7 +84,7 @@ impl Palette {
                 warning: Color32::from_rgb(234, 179, 8),
                 is_dark: true,
             },
-            (ThemeKind::Aethravox, ColorMode::Light) => Self {
+            (ThemeKind::Nexa, ColorMode::Light) => Self {
                 bg_base: Color32::from_rgb(244, 245, 248),           // #F4F5F8
                 bg_surface: Color32::from_rgb(255, 255, 255),
                 bg_elevated: Color32::from_rgb(234, 236, 239),       // #EAECEF
@@ -102,7 +102,7 @@ impl Palette {
                 warning: Color32::from_rgb(180, 83, 9),
                 is_dark: false,
             },
-            (ThemeKind::Shadow, ColorMode::Light) => Self {
+            (ThemeKind::Aethravox, ColorMode::Light) => Self {
                 bg_base: Color32::from_rgb(246, 243, 251),           // #F6F3FB
                 bg_surface: Color32::from_rgb(255, 255, 255),
                 bg_elevated: Color32::from_rgb(239, 233, 250),       // #EFE9FA

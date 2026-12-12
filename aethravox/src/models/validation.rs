@@ -32,7 +32,7 @@ pub fn validate_password(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub const ALLOWED_INTERNAL_DOMAINS: &[&str] = &["aethra.sac", "shadow.sac", "cents.sac"];
+pub const ALLOWED_INTERNAL_DOMAINS: &[&str] = &["aethra.sac", "nexa.sac", "cents.sac"];
 
 pub fn validate_email(s: &str) -> Result<(), String> {
     let trimmed = s.trim();
@@ -52,10 +52,10 @@ pub fn validate_email(s: &str) -> Result<(), String> {
         || domain_lower.starts_with("gmail.")
         || domain_lower.starts_with("googlemail.")
     {
-        return Err("No se aceptan correos de Gmail por ahora. Usa una cuenta de AethraMail (@aethra.sac, @shadow.sac o @cents.sac).".into());
+        return Err("No se aceptan correos de Gmail por ahora. Usa una cuenta de AethraMail (@aethra.sac, @nexa.sac o @cents.sac).".into());
     }
     if !ALLOWED_INTERNAL_DOMAINS.contains(&domain_lower.as_str()) {
-        return Err("Por ahora solo se aceptan correos internos de AethraMail (@aethra.sac, @shadow.sac o @cents.sac).".into());
+        return Err("Por ahora solo se aceptan correos internos de AethraMail (@aethra.sac, @nexa.sac o @cents.sac).".into());
     }
     Ok(())
 }

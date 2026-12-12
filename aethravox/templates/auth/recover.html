@@ -29,7 +29,7 @@
             <div class="auth-domain-row">
                 <span class="muted small">Dominios válidos:</span>
                 <button type="button" class="auth-domain-btn" data-domain="aethra.sac">@aethra.sac</button>
-                <button type="button" class="auth-domain-btn" data-domain="shadow.sac">@shadow.sac</button>
+                <button type="button" class="auth-domain-btn" data-domain="nexa.sac">@nexa.sac</button>
                 <button type="button" class="auth-domain-btn" data-domain="cents.sac">@cents.sac</button>
             </div>
             <div class="auth-inline-error" id="recover-domain-err" hidden></div>
@@ -50,7 +50,7 @@
 
 <script>
 (function() {
-    var ALLOWED = ['aethra.sac', 'shadow.sac', 'cents.sac'];
+    var ALLOWED = ['aethra.sac', 'nexa.sac', 'cents.sac'];
     var emailEl = document.getElementById('email');
     var errEl = document.getElementById('recover-domain-err');
     var form = document.getElementById('recover-form');
@@ -60,12 +60,12 @@
         if (at <= 0) { errEl.hidden = true; return true; }
         var dom = v.slice(at + 1);
         if (dom === 'gmail.com' || dom === 'googlemail.com') {
-            errEl.textContent = 'No se admite Gmail. Usa tu buzón interno (@aethra.sac, @shadow.sac o @cents.sac).';
+            errEl.textContent = 'No se admite Gmail. Usa tu buzón interno (@aethra.sac, @nexa.sac o @cents.sac).';
             errEl.hidden = false;
             return false;
         }
         if (ALLOWED.indexOf(dom) === -1) {
-            errEl.textContent = 'Dominio no admitido. Solo se permiten @aethra.sac, @shadow.sac o @cents.sac.';
+            errEl.textContent = 'Dominio no admitido. Solo se permiten @aethra.sac, @nexa.sac o @cents.sac.';
             errEl.hidden = false;
             return false;
         }

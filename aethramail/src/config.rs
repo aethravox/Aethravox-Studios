@@ -23,7 +23,7 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Self {
-        let domains: Vec<String> = env_or("AETHRAMAIL_DOMAINS", "shadow.sac,aethra.sac,cents.sac")
+        let domains: Vec<String> = env_or("AETHRAMAIL_DOMAINS", "nexa.sac,aethra.sac,cents.sac")
             .split(',')
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())

@@ -121,34 +121,46 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     if create_chat {
-        app.mobile_detail_open = true;
-        if app.offline_mode || app.token.is_none() {
-            let next_id = app.aris_chats.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-            app.aris_chats.insert(
-                0,
-                ArisChatDto {
-                    id: next_id,
-                    title: format!("Chat #{next_id}"),
-                    pinned: false,
-                    updated_at: "Ahora".into(),
-                },
-            );
-            app.active_aris_chat_id = next_id;
-            app.aris_messages.clear();
-            app.aris_copied_key = None;
-        } else {
-            spawn_aris_create_chat(
-                &app.rt,
-                app.tx.clone(),
-                ctx.clone(),
-                app.server_url.clone(),
-                app.token.clone(),
-                None,
-            );
+        // Si el chat anterior quedó vacío (0 mensajes), lo eliminamos en vez de acumular vacíos
+        let prev_id = app.active_aris_chat_id;
+        if prev_id > 0 && app.aris_messages.is_empty() && !app.aris_busy {
+            if app.offline_mode || app.token.is_none() {
+                app.aris_chats.retain(|c| c.id != prev_id);
+            } else {
+                spawn_aris_delete_chat(
+                    &app.rt,
+                    app.tx.clone(),
+                    ctx.clone(),
+                    app.server_url.clone(),
+                    app.token.clone(),
+                    prev_id,
+                );
+            }
         }
+        // Modo borrador: el chat no se crea en servidor ni en la lista hasta enviar el primer mensaje
+        app.active_aris_chat_id = 0;
+        app.aris_messages.clear();
+        app.aris_error = None;
+        app.aris_copied_key = None;
+        app.mobile_detail_open = true;
     }
 
     if let Some(cid) = select_chat {
+        let prev_id = app.active_aris_chat_id;
+        if prev_id > 0 && prev_id != cid && app.aris_messages.is_empty() && !app.aris_busy {
+            if app.offline_mode || app.token.is_none() {
+                app.aris_chats.retain(|c| c.id != prev_id);
+            } else {
+                spawn_aris_delete_chat(
+                    &app.rt,
+                    app.tx.clone(),
+                    ctx.clone(),
+                    app.server_url.clone(),
+                    app.token.clone(),
+                    prev_id,
+                );
+            }
+        }
         app.active_aris_chat_id = cid;
         app.aris_error = None;
         app.aris_copied_key = None;
@@ -221,6 +233,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 role: "user".into(),
                 content: prompt.clone(),
                 model: None,
+                thinking: None,
                 created_at: "Ahora".into(),
             });
             app.aris_messages.push(ArisMessageDto {
@@ -232,6 +245,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     prompt
                 ),
                 model: Some("Aris".into()),
+                thinking: None,
                 created_at: "Ahora".into(),
             });
         } else if app.active_aris_chat_id > 0 {
@@ -243,6 +257,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 role: "user".into(),
                 content: prompt.clone(),
                 model: None,
+                thinking: None,
                 created_at: "Ahora".into(),
             });
             spawn_aris_send(
@@ -970,6 +985,28 @@ fn show_aris_pane(
                                                                     }
                                                                 });
 
+                                                                if !is_user {
+                                                                    if let Some(thought) = m.thinking.as_deref() {
+                                                                        if !thought.trim().is_empty() {
+                                                                            egui::CollapsingHeader::new(
+                                                                                egui::RichText::new("Razonamiento")
+                                                                                    .size(11.5)
+                                                                                    .color(p.text_muted),
+                                                                            )
+                                                                            .id_salt(format!("aris_think_{}", m.id))
+                                                                            .default_open(false)
+                                                                            .show(ui, |ui| {
+                                                                                ui.label(
+                                                                                    egui::RichText::new(thought.trim())
+                                                                                        .size(11.5)
+                                                                                        .italics()
+                                                                                        .color(p.text_secondary),
+                                                                                );
+                                                                            });
+                                                                            ui.add_space(4.0);
+                                                                        }
+                                                                    }
+                                                                }
                                                                 for (seg_idx, seg) in
                                                                     prepared.into_iter().enumerate()
                                                                 {

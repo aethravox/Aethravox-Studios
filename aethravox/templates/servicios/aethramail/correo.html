@@ -25,7 +25,7 @@
 
     <p class="muted small" style="margin-bottom:14px;">
         Vincula un correo interno de AethraMail (dominios permitidos:
-        <code>@aethra.sac</code>, <code>@shadow.sac</code> o <code>@cents.sac</code>)
+        <code>@aethra.sac</code>, <code>@nexa.sac</code> o <code>@cents.sac</code>)
         a tu cuenta. Te enviamos un <strong>código de 8 dígitos</strong> para confirmar que es tuyo.
         No se admite Gmail ni correos externos.
     </p>
@@ -95,7 +95,7 @@
                 <div class="auth-domain-row">
                     <span class="muted small">Atajo:</span>
                     <button type="button" class="auth-domain-btn" data-domain="aethra.sac">@aethra.sac</button>
-                    <button type="button" class="auth-domain-btn" data-domain="shadow.sac">@shadow.sac</button>
+                    <button type="button" class="auth-domain-btn" data-domain="nexa.sac">@nexa.sac</button>
                     <button type="button" class="auth-domain-btn" data-domain="cents.sac">@cents.sac</button>
                 </div>
                 <div class="auth-inline-error" id="correo-domain-err" hidden></div>
@@ -131,7 +131,7 @@
 
 <script>
 (function() {
-    var ALLOWED = ['aethra.sac', 'shadow.sac', 'cents.sac'];
+    var ALLOWED = ['aethra.sac', 'nexa.sac', 'cents.sac'];
     var inp = document.getElementById('correo-new-input');
     var err = document.getElementById('correo-domain-err');
     var form = document.getElementById('correo-link-form');
@@ -141,12 +141,12 @@
         if (at <= 0) { err.hidden = true; return true; }
         var dom = v.slice(at + 1);
         if (dom === 'gmail.com' || dom === 'googlemail.com') {
-            err.textContent = 'No se admite Gmail en AethraMail. Usa @aethra.sac, @shadow.sac o @cents.sac.';
+            err.textContent = 'No se admite Gmail en AethraMail. Usa @aethra.sac, @nexa.sac o @cents.sac.';
             err.hidden = false;
             return false;
         }
         if (ALLOWED.indexOf(dom) === -1) {
-            err.textContent = 'Solo se permiten buzones internos (@aethra.sac, @shadow.sac o @cents.sac).';
+            err.textContent = 'Solo se permiten buzones internos (@aethra.sac, @nexa.sac o @cents.sac).';
             err.hidden = false;
             return false;
         }

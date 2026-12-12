@@ -34,7 +34,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/themes/preview-look.css?v=1">
-    <script>(function(){try{var t=localStorage.getItem('aethravox_theme');if(t==='aethravox'||t==='shadow'||t==='commoncents'){document.documentElement.setAttribute('data-theme',t);var l=document.querySelector('link[data-theme-css]');if(l)l.href='/static/css/themes/'+t+'.css?v=1';}else{document.documentElement.setAttribute('data-theme','aethravox');}var m=localStorage.getItem('aethravox_color_mode');document.documentElement.setAttribute('data-mode',m==='light'?'light':'dark');}catch(e){}})();</script>
+    <script>(function(){try{var t=localStorage.getItem('aethravox_theme');if(t==='shadow')t='nexa';if(t==='aethravox'||t==='nexa'||t==='commoncents'){document.documentElement.setAttribute('data-theme',t);var l=document.querySelector('link[data-theme-css]');if(l)l.href='/static/css/themes/'+t+'.css?v=1';}else{document.documentElement.setAttribute('data-theme','aethravox');}var m=localStorage.getItem('aethravox_color_mode');document.documentElement.setAttribute('data-mode',m==='light'?'light':'dark');}catch(e){}})();</script>
     {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}default{% endblock %}">
@@ -111,7 +111,7 @@
                 <select id="aethravox-header-theme" class="aethravox-header-theme-select"
                         aria-label="Cambiar tema visual" title="Cambiar tema visual">
                     <option value="aethravox">Tema: Aethravox Studios</option>
-                    <option value="shadow">Tema: Shadow Studios</option>
+                    <option value="nexa">Tema: Nexa Studios</option>
                     <option value="commoncents">Tema: CommonCents</option>
                 </select>
                 <a href="/perfil" class="aethravox-header-avatar-btn" id="aethravox-header-avatar"
