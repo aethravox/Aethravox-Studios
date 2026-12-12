@@ -73,13 +73,12 @@ fn paint_video_stage(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let painter = ui.painter();
     let stage_bg = if p.is_dark {
         Color32::from_rgb(10, 7, 18)
     } else {
         Color32::from_rgb(20, 18, 32)
     };
-    painter.rect_filled(rect, Rounding::same(rounding), stage_bg);
+    ui.painter().rect_filled(rect, Rounding::same(rounding), stage_bg);
 
     let thumb_path = format!("/api/v1/aextube/videos/{}/thumb", v.id);
     let has_thumb = if !offline_mode && token.is_some() && v.id > 0 {
@@ -112,26 +111,26 @@ fn paint_video_stage(
 
     if !has_thumb {
         // Fondo estilizado tipo preview de vídeo cuando no hay miniatura extraída todavía
-        painter.circle_filled(
+        ui.painter().circle_filled(
             rect.center(),
             (rect.height() * 0.42).min(64.0),
             p.accent_primary.gamma_multiply(0.10),
         );
-        painter.circle_filled(
+        ui.painter().circle_filled(
             Pos2::new(rect.max.x - rect.width() * 0.18, rect.min.y + rect.height() * 0.28),
             (rect.height() * 0.24).min(38.0),
             p.accent_secondary.gamma_multiply(0.09),
         );
         // Franja de película sutil superior/inferior
         let bar_col = Color32::from_rgba_unmultiplied(255, 255, 255, 16);
-        painter.line_segment(
+        ui.painter().line_segment(
             [
                 Pos2::new(rect.min.x + 12.0, rect.min.y + 10.0),
                 Pos2::new(rect.max.x - 12.0, rect.min.y + 10.0),
             ],
             Stroke::new(1.0_f32, bar_col),
         );
-        painter.line_segment(
+        ui.painter().line_segment(
             [
                 Pos2::new(rect.min.x + 12.0, rect.max.y - 10.0),
                 Pos2::new(rect.max.x - 12.0, rect.max.y - 10.0),
@@ -146,7 +145,7 @@ fn paint_video_stage(
         Pos2::new(rect.min.x, rect.max.y - shade_h),
         rect.max,
     );
-    painter.rect_filled(
+    ui.painter().rect_filled(
         shade_rect,
         Rounding {
             nw: 0.0,
@@ -165,7 +164,7 @@ fn paint_video_stage(
     } else {
         19.0_f32
     };
-    painter.circle_filled(
+    ui.painter().circle_filled(
         rect.center(),
         play_r,
         if resp.hovered() {
@@ -174,7 +173,7 @@ fn paint_video_stage(
             Color32::from_rgba_unmultiplied(12, 9, 24, 210)
         },
     );
-    painter.circle_stroke(
+    ui.painter().circle_stroke(
         rect.center(),
         play_r,
         Stroke::new(
@@ -208,8 +207,8 @@ fn paint_video_stage(
             Pos2::new(rect.max.x - 58.0, rect.min.y + 8.0),
             Vec2::new(50.0, 18.0),
         );
-        painter.rect_filled(badge_r, Rounding::same(9.0), p.accent_primary);
-        painter.text(
+        ui.painter().rect_filled(badge_r, Rounding::same(9.0), p.accent_primary);
+        ui.painter().text(
             badge_r.center(),
             egui::Align2::CENTER_CENTER,
             "SHORT",
@@ -225,12 +224,12 @@ fn paint_video_stage(
         Pos2::new(rect.max.x - tag_w - 8.0, rect.max.y - 24.0),
         Vec2::new(tag_w, 17.0),
     );
-    painter.rect_filled(
+    ui.painter().rect_filled(
         tag_r,
         Rounding::same(5.0),
         Color32::from_rgba_unmultiplied(0, 0, 0, 185),
     );
-    painter.text(
+    ui.painter().text(
         tag_r.center(),
         egui::Align2::CENTER_CENTER,
         tag,
@@ -239,7 +238,7 @@ fn paint_video_stage(
     );
 
     // Borde exterior hover
-    painter.rect_stroke(
+    ui.painter().rect_stroke(
         rect,
         Rounding::same(rounding),
         Stroke::new(

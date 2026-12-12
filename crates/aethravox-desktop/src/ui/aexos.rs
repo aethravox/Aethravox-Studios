@@ -699,6 +699,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         Vec2::new(area.width(), (area.height() - taskbar_h).max(160.0)),
     );
     let ctx_menu_id = egui::Id::new("aexos_desktop_ctx_menu_pos");
+    let icons_map_id = egui::Id::new(("aexos_desktop_icon_offsets", active_uid));
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.aexos_start_menu = false;
         ctx.data_mut(|d| d.remove::<Pos2>(ctx_menu_id));
@@ -792,70 +793,91 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut toggle_show_desktop = false;
     let mut aris_prompt_cmd: Option<String> = None;
 
-    // 2. Desktop Shortcuts (Windows-style vertical columns on the left)
+    // 2. Desktop Shortcuts (Windows-style draggable icons)
     if profile_snapshot.show_desktop_icons {
-        let cols_w = if work_area.width() < 520.0 {
-            work_area.width() - 24.0
-        } else {
-            210.0
-        };
-        let icons_rect = Rect::from_min_size(
-            work_area.min + Vec2::new(16.0, 16.0),
-            Vec2::new(cols_w.max(110.0), (work_area.height() - 32.0).max(90.0)),
-        );
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(icons_rect), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
-                for meta in NATIVE_APPS {
-                    let is_open = app
-                        .aexos_windows
-                        .iter()
-                        .any(|w| w.app_type == meta.app_type);
-                    let resp = egui::Frame::none()
-                        .fill(p.bg_surface.gamma_multiply(0.80))
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            if is_open {
-                                p.accent_primary.gamma_multiply(0.75)
-                            } else {
-                                p.border_subtle.gamma_multiply(0.85)
-                            },
-                        ))
-                        .rounding(Rounding::same(10.0_f32))
-                        .inner_margin(egui::Margin::symmetric(6.0_f32, 8.0_f32))
-                        .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(72.0, 56.0));
-                            ui.vertical_centered(|ui| {
-                                ui.add(svg_image(
-                                    meta.svg_icon,
-                                    24.0,
-                                    if is_open {
-                                        p.accent_primary
-                                    } else {
-                                        p.text_primary
-                                    },
-                                ));
-                                ui.add_space(4.0);
-                                let dot = if is_open { " ●" } else { "" };
-                                ui.label(
-                                    egui::RichText::new(format!("{}{}", meta.short_name, dot))
-                                        .size(11.5)
-                                        .color(p.text_primary),
-                                );
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        open_app = Some(meta.app_type);
-                        app.aexos_start_menu = false;
-                    }
+        let mut icon_offsets: std::collections::HashMap<String, Vec2> = ctx
+            .data(|d| d.get_temp::<std::collections::HashMap<String, Vec2>>(icons_map_id))
+            .unwrap_or_default();
+        let icon_w = 84.0_f32;
+        let icon_h = 74.0_f32;
+        let pad = 16.0_f32;
+        let step_x = 96.0_f32;
+        let step_y = 86.0_f32;
+        let rows_per_col = (((work_area.height() - pad * 2.0) / step_y).floor() as usize).max(1);
+        let max_off_x = (work_area.width() - icon_w - 6.0).max(6.0);
+        let max_off_y = (work_area.height() - icon_h - 6.0).max(6.0);
+
+        for (idx, meta) in NATIVE_APPS.iter().enumerate() {
+            let col = idx / rows_per_col;
+            let row = idx % rows_per_col;
+            let default_off = Vec2::new(pad + (col as f32) * step_x, pad + (row as f32) * step_y);
+            let mut off = *icon_offsets.get(meta.id).unwrap_or(&default_off);
+            off.x = off.x.clamp(6.0, max_off_x);
+            off.y = off.y.clamp(6.0, max_off_y);
+
+            let icon_rect = Rect::from_min_size(work_area.min + off, Vec2::new(icon_w, icon_h));
+            let is_open = app
+                .aexos_windows
+                .iter()
+                .any(|w| w.app_type == meta.app_type);
+
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(icon_rect), |ui| {
+                let frame_resp = egui::Frame::none()
+                    .fill(p.bg_surface.gamma_multiply(0.82))
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if is_open {
+                            p.accent_primary.gamma_multiply(0.75)
+                        } else {
+                            p.border_subtle.gamma_multiply(0.85)
+                        },
+                    ))
+                    .rounding(Rounding::same(10.0_f32))
+                    .inner_margin(egui::Margin::symmetric(6.0_f32, 8.0_f32))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(icon_w - 12.0, icon_h - 16.0));
+                        ui.vertical_centered(|ui| {
+                            ui.add(svg_image(
+                                meta.svg_icon,
+                                24.0,
+                                if is_open {
+                                    p.accent_primary
+                                } else {
+                                    p.text_primary
+                                },
+                            ));
+                            ui.add_space(4.0);
+                            let dot = if is_open { " ●" } else { "" };
+                            ui.label(
+                                egui::RichText::new(format!("{}{}", meta.short_name, dot))
+                                    .size(11.5)
+                                    .color(p.text_primary),
+                            );
+                        });
+                    })
+                    .response;
+                let resp = ui.interact(
+                    frame_resp.rect,
+                    egui::Id::new(("aexos_dicon", active_uid, meta.id)),
+                    egui::Sense::click_and_drag(),
+                );
+                if resp.dragged() {
+                    let next_off = Vec2::new(
+                        (off.x + resp.drag_delta().x).clamp(6.0, max_off_x),
+                        (off.y + resp.drag_delta().y).clamp(6.0, max_off_y),
+                    );
+                    icon_offsets.insert(meta.id.to_string(), next_off);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() && !resp.dragged() {
+                    open_app = Some(meta.app_type);
+                    app.aexos_start_menu = false;
                 }
             });
-        });
+        }
+        ctx.data_mut(|d| d.insert_temp(icons_map_id, icon_offsets));
     }
 
     // 3. Render Sandboxed Windows (sorted bottom-to-top by z_order)
@@ -1916,7 +1938,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                     let cw = 520;
                                                     let ch = 280;
                                                     let mut svg = format!(
-                                                        "<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}"><rect width="100%" height="100%" fill="#0b1120"/>"
+                                                        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}"><rect width="100%" height="100%" fill="#0b1120"/>"#
                                                     );
                                                     for s in &win.paint_strokes {
                                                         if s.points.is_empty() {
@@ -1939,7 +1961,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                             s.color.b()
                                                         );
                                                         svg.push_str(&format!(
-                                                            "<path d="{d}" fill="none" stroke="{hex}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round"/>",
+                                                            r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round"/>"#,
                                                             s.width
                                                         ));
                                                     }
@@ -2553,6 +2575,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             toggle_desktop_icons = true;
                             close_ctx_menu = true;
                         }
+                        if svg_button(ui, p, AppIcon::ShellRefresh, "Ordenar iconos").clicked() {
+                            ctx.data_mut(|d| {
+                                d.remove::<std::collections::HashMap<String, Vec2>>(icons_map_id)
+                            });
+                            close_ctx_menu = true;
+                        }
                         ui.separator();
                         if svg_button(ui, p, AppIcon::AexosSettings, "Ajustes de aexOS").clicked() {
                             open_app = Some(AexOsAppType::Settings);
@@ -2810,7 +2838,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.set_max_height(menu_h);
 
                         ui.horizontal(|ui| {
-                            let (_, er) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                            let (er, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
                             paint_os_emblem(ui.painter(), er, p.accent_primary);
                             ui.heading("aexOS");
                             badge_pill(
@@ -3577,7 +3605,7 @@ fn show_lock_screen(
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_rect), |ui| {
         ui.horizontal_centered(|ui| {
             ui.add_space(14.0);
-            let (_, er) = ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
+            let (er, _) = ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
             paint_os_emblem(ui.painter(), er, p.accent_primary);
             ui.label(
                 egui::RichText::new("aexOS Kernel 2.5 LTS · GDM/Win11 Security")
@@ -3618,7 +3646,7 @@ fn show_lock_screen(
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.add_space(4.0);
-                            let (_, lr) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                            let (lr, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
                             paint_os_emblem(ui.painter(), lr, p.accent_primary);
                             ui.add_space(4.0);
                             ui.heading(
