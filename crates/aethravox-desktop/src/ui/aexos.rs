@@ -687,9 +687,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         .iter()
         .map(|pr| (pr.user_id, profile_avatar_url(app, &pr.username, pr.user_id)))
         .collect();
-    let rt_ref = &app.rt;
-    let srv_ref = app.server_url.as_str();
-    let tok_ref = app.token.as_deref();
+    let rt_copy = app.rt.clone();
+    let srv_copy = app.server_url.clone();
+    let tok_copy = app.token.clone();
 
     let desktop_resp = ui.allocate_space(Vec2::new(screen_w, screen_h));
     let area = desktop_resp.1;
@@ -2309,9 +2309,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                                     ui.horizontal_wrapped(|ui| {
                                                                         avatar_widget(
                                                                             ui,
-                                                                            rt_ref,
-                                                                            srv_ref,
-                                                                            tok_ref,
+                                                                            &rt_copy,
+                                                                            &srv_copy,
+                                                                            tok_copy.as_deref(),
                                                                             pr_avatar,
                                                                             &pr.display_name,
                                                                             p.accent_primary,
@@ -2939,9 +2939,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.horizontal(|ui| {
                             avatar_widget(
                                 ui,
-                                rt_ref,
-                                srv_ref,
-                                tok_ref,
+                                &rt_copy,
+                                &srv_copy,
+                                tok_copy.as_deref(),
                                 &active_avatar_url,
                                 &profile_snapshot.display_name,
                                 p.accent_primary,
@@ -3679,9 +3679,9 @@ fn show_lock_screen(
                                 .iter()
                                 .map(|pr| (pr.user_id, profile_avatar_url(app, &pr.username, pr.user_id)))
                                 .collect();
-                            let lock_rt = &app.rt;
-                            let lock_srv = app.server_url.as_str();
-                            let lock_tok = app.token.as_deref();
+                            let lock_rt = app.rt.clone();
+                            let lock_srv = app.server_url.clone();
+                            let lock_tok = app.token.clone();
                             for pr in profiles_clone {
                                 let is_sel = pr.user_id == selected_uid;
                                 let pr_avatar = lock_avatars
@@ -3707,9 +3707,9 @@ fn show_lock_screen(
                                         ui.horizontal_wrapped(|ui| {
                                             avatar_widget(
                                                 ui,
-                                                lock_rt,
-                                                lock_srv,
-                                                lock_tok,
+                                                &lock_rt,
+                                                &lock_srv,
+                                                lock_tok.as_deref(),
                                                 pr_avatar,
                                                 &pr.display_name,
                                                 p.accent_primary,
