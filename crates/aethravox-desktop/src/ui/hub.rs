@@ -82,10 +82,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     let inner_w = (content_w - if mobile { 28.0 } else { 40.0 }).max(200.0);
                     ui.set_width(inner_w);
 
+                    let hub_view_mode = app.hub_view_mode;
                     let render_heading = |ui: &mut egui::Ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            match app.hub_view_mode {
+                            match hub_view_mode {
                                 HubViewMode::Home => {
                                     ui.label(
                                         egui::RichText::new("Hola, ")
