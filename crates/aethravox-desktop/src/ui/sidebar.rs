@@ -732,13 +732,13 @@ pub fn show_sidebar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Conte
                     Color32::from_rgb(59, 130, 246),
                 ),
             ];
+            let current_theme = app.theme;
             let paint_swatch = |ui: &mut egui::Ui,
-                                t: ThemeKind,
+                                active: bool,
                                 tip: &str,
                                 c1: Color32,
                                 c2: Color32|
              -> bool {
-                let active = app.theme == t;
                 let (rect, resp) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 28.0),
                     egui::Sense::click(),
@@ -771,10 +771,11 @@ pub fn show_sidebar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Conte
                 resp.on_hover_text(tip).clicked()
             };
 
+            let mut picked_theme: Option<ThemeKind> = None;
             if compact {
                 for (t, tip, c1, c2) in swatches {
-                    if paint_swatch(ui, t, tip, c1, c2) {
-                        app.set_theme(ctx, t);
+                    if paint_swatch(ui, current_theme == t, tip, c1, c2) {
+                        picked_theme = Some(t);
                     }
                     ui.add_space(3.0);
                 }
@@ -782,12 +783,15 @@ pub fn show_sidebar(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Conte
                 ui.columns(3, |cols| {
                     for (idx, (t, tip, c1, c2)) in swatches.into_iter().enumerate() {
                         cols[idx].vertical(|ui| {
-                            if paint_swatch(ui, t, tip, c1, c2) {
-                                app.set_theme(ctx, t);
+                            if paint_swatch(ui, current_theme == t, tip, c1, c2) {
+                                picked_theme = Some(t);
                             }
                         });
                     }
                 });
+            }
+            if let Some(t) = picked_theme {
+                app.set_theme(ctx, t);
             }
 
             ui.add_space(4.0);

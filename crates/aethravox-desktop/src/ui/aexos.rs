@@ -1983,7 +1983,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     let resp = if screen_w > 640.0 {
                         svg_button(ui, p, meta.svg_icon, meta.short_name)
                     } else {
-                        svg_square_button(ui, p, meta.svg_icon, 30.0)
+                        svg_square_button(ui, p, meta.svg_icon, is_focused, meta.name)
                     };
                     if is_open {
                         let ind_col = if is_focused {
@@ -2047,17 +2047,27 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         .family(egui::FontFamily::Monospace)
                         .color(p.text_muted),
                 );
-                if svg_square_button(ui, p, AppIcon::ShellLock, 26.0)
-                    .on_hover_text("Bloquear sesión / Cambiar perfil")
-                    .clicked()
+                if svg_square_button(
+                    ui,
+                    p,
+                    AppIcon::ShellLock,
+                    false,
+                    "Bloquear sesión / Cambiar perfil",
+                )
+                .clicked()
                 {
                     lock_session = true;
                 }
                 if !app.offline_mode
                     && app.token.is_some()
-                    && svg_square_button(ui, p, AppIcon::CanvasSave, 26.0)
-                        .on_hover_text("Sincronizar escritorio en la nube")
-                        .clicked()
+                    && svg_square_button(
+                        ui,
+                        p,
+                        AppIcon::CanvasSave,
+                        false,
+                        "Sincronizar escritorio en la nube",
+                    )
+                    .clicked()
                 {
                     save_prefs_now = true;
                 }
@@ -2154,13 +2164,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                     } else {
                                                         AppIcon::ShellPlus
                                                     },
-                                                    24.0,
+                                                    is_pin,
+                                                    if is_pin {
+                                                        "Desfijar de barra"
+                                                    } else {
+                                                        "Fijar en barra"
+                                                    },
                                                 )
-                                                .on_hover_text(if is_pin {
-                                                    "Desfijar de barra"
-                                                } else {
-                                                    "Fijar en barra"
-                                                })
                                                 .clicked()
                                                 {
                                                     toggle_pin_id = Some(meta.id.to_string());

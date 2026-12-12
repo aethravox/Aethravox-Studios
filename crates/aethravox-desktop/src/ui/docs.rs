@@ -104,9 +104,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             app.token.as_deref(),
                             &raw_url,
                             egui::vec2(64.0, 64.0),
+                            8.0_f32,
                             p,
                         );
-                        if thumb.clicked() {
+                        if thumb.is_some_and(|r| r.clicked()) {
                             open_lightbox = Some((d.title.clone(), raw_url.clone()));
                         }
                     } else {

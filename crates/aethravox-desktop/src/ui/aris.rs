@@ -326,8 +326,7 @@ fn show_aris_list(
                     if svg_primary_button(ui, p, AppIcon::ArisChatNew, "Nuevo").clicked() {
                         *create_chat = true;
                     }
-                    if svg_square_button(ui, p, AppIcon::ShellRefresh, 28.0)
-                        .on_hover_text("Actualizar")
+                    if svg_square_button(ui, p, AppIcon::ShellRefresh, false, "Actualizar")
                         .clicked()
                     {
                         *refresh = true;

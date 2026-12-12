@@ -615,9 +615,10 @@ fn render_message_content(
                         token,
                         &resolved,
                         egui::vec2(240.0, 175.0),
+                        8.0_f32,
                         p,
                     );
-                    if img_resp.clicked() {
+                    if img_resp.is_some_and(|r| r.clicked()) {
                         *open_lightbox = Some(("Imagen en chat".to_string(), resolved.clone()));
                     }
                     ui.add_space(4.0);
@@ -1122,9 +1123,14 @@ fn show_chat_pane(
                                     }
                                 }
                                 if !is_group && !app.offline_mode {
-                                    if svg_square_button(ui, p, AppIcon::ChatScreen, 30.0)
-                                        .on_hover_text("Llamada compartiendo pantalla")
-                                        .clicked()
+                                    if svg_square_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ChatScreen,
+                                        false,
+                                        "Llamada compartiendo pantalla",
+                                    )
+                                    .clicked()
                                     {
                                         *start_call_mode = Some((
                                             app.active_conv_id,
@@ -1132,9 +1138,14 @@ fn show_chat_pane(
                                             "screen",
                                         ));
                                     }
-                                    if svg_square_button(ui, p, AppIcon::ChatVideo, 30.0)
-                                        .on_hover_text("Videollamada WebRTC")
-                                        .clicked()
+                                    if svg_square_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ChatVideo,
+                                        false,
+                                        "Videollamada WebRTC",
+                                    )
+                                    .clicked()
                                     {
                                         *start_call_mode = Some((
                                             app.active_conv_id,
@@ -1142,9 +1153,14 @@ fn show_chat_pane(
                                             "video",
                                         ));
                                     }
-                                    if svg_square_button(ui, p, AppIcon::ChatPhone, 30.0)
-                                        .on_hover_text("Llamada de voz WebRTC")
-                                        .clicked()
+                                    if svg_square_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ChatPhone,
+                                        false,
+                                        "Llamada de voz WebRTC",
+                                    )
+                                    .clicked()
                                     {
                                         *start_call_mode = Some((
                                             app.active_conv_id,
@@ -1806,9 +1822,10 @@ fn show_group_manage_panel(
                             app.token.as_deref(),
                             &resolved,
                             egui::vec2(72.0, 72.0),
+                            10.0_f32,
                             p,
                         );
-                        if thumb.clicked() {
+                        if thumb.is_some_and(|r| r.clicked()) {
                             *open_lightbox = Some((dto.name.clone(), resolved.clone()));
                         }
                         if svg_button(ui, p, AppIcon::DocsEye, "Ampliar imagen").clicked() {
