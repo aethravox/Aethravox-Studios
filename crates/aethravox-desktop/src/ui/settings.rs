@@ -1,17 +1,19 @@
 use aethravox_core::{
-    ChangePasswordRequest, ColorMode, DeviceProfile, ThemeKind, UpdateProfileRequest,
-    UpdateTitlesRequest,
+    ChangePasswordRequest, ColorMode, ThemeKind, UpdateProfileRequest, UpdateTitlesRequest,
 };
 use egui::{Color32, Rounding, Stroke};
 
 use crate::api::{
-    spawn_change_password, spawn_fetch_emails, spawn_fetch_profile, spawn_link_code,
-    spawn_logout_all, spawn_remove_avatar, spawn_remove_email, spawn_request_email,
-    spawn_create_zlib_token, spawn_fetch_zlibs_mine, spawn_revoke_device, spawn_revoke_session,
-    spawn_revoke_zlib_token, spawn_set_primary_email, spawn_update_profile,
-    spawn_update_titles, spawn_upload_avatar_bytes, spawn_upload_avatar_path, spawn_verify_email,
+    spawn_change_password, spawn_create_zlib_token, spawn_fetch_emails, spawn_fetch_profile,
+    spawn_fetch_zlibs_mine, spawn_link_code, spawn_logout_all, spawn_remove_avatar,
+    spawn_remove_email, spawn_request_email, spawn_revoke_device, spawn_revoke_session,
+    spawn_revoke_zlib_token, spawn_set_primary_email, spawn_update_profile, spawn_update_titles,
+    spawn_upload_avatar_bytes, spawn_upload_avatar_path, spawn_verify_email,
 };
 use crate::app::{AethravoxApp, Route};
+use crate::assets::{
+    avatar_widget, svg_button, svg_danger_button, svg_image, AppIcon,
+};
 use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, segmented_tab, Palette};
 
 #[allow(dead_code)]
@@ -63,13 +65,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
     egui::Frame::none()
         .fill(p.bg_surface)
         .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .rounding(Rounding::same(10.0))
+        .rounding(Rounding::same(10.0_f32))
         .inner_margin(egui::Margin::same(4.0))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if segmented_tab(ui, p, !app.settings_tab_profile, "Apariencia y Pantalla")
-                    .clicked()
-                {
+                if segmented_tab(ui, p, !app.settings_tab_profile, "Apariencia y Tema").clicked() {
                     app.settings_tab_profile = false;
                 }
                 if segmented_tab(
@@ -101,69 +101,38 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
         .id_salt("settings_scroll")
         .show(ui, |ui| {
             if !app.settings_tab_profile {
-                // Perfil de dispositivo: Desktop, TV, PDI, Móvil
                 card_frame(p).show(ui, |ui| {
-                    let resolved = app.resolved_device(ctx);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.heading("📱 Modo de Dispositivo y Pantalla");
-                        badge_pill(
-                            ui,
-                            &format!("Activo: {}", resolved.label()),
-                            p.accent_secondary.gamma_multiply(0.18),
-                            p.accent_secondary,
-                        );
+                    ui.horizontal(|ui| {
+                        ui.add(svg_image(AppIcon::SettingsPalette, 20.0, p.accent_primary));
+                        ui.heading("Tema visual y pantalla");
                     });
-                    ui.label(
-                        egui::RichText::new(
-                            "Adapta escala, foco de mando (TV), pizarra táctil (PDI) o diseño vertical (Android/iPhone).",
-                        )
-                        .small()
-                        .color(p.text_muted),
-                    );
-                    ui.add_space(10.0);
-
-                    ui.horizontal_wrapped(|ui| {
-                        for (dp, hint) in [
-                            (DeviceProfile::Auto, "🖥 Automático"),
-                            (DeviceProfile::Desktop, "💻 Escritorio"),
-                            (DeviceProfile::Mobile, "📱 Móvil / iPhone"),
-                            (DeviceProfile::Tv, "📺 Smart TV (Mando)"),
-                            (DeviceProfile::Pdi, "🖍 PDI (Pizarra Táctil)"),
-                        ] {
-                            let active = app.device_profile == dp;
-                            if ui.selectable_label(active, hint).clicked() {
-                                app.set_device_profile(ctx, dp);
-                            }
-                        }
-                    });
-
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let fs_label = if app.fullscreen {
-                            "🗗 Salir de pantalla completa"
-                        } else {
-                            "⛶ Pantalla completa"
-                        };
-                        if ui.button(fs_label).clicked() {
-                            app.toggle_fullscreen(ctx);
-                        }
-                    });
-                });
-
-                ui.add_space(14.0);
-
-                card_frame(p).show(ui, |ui| {
-                    ui.heading("Tema visual y modo de color");
                     ui.label(
                         egui::RichText::new("Elige el estilo y la luminosidad de tu plataforma.")
                             .color(p.text_muted),
                     );
                     ui.add_space(12.0);
 
+                    ui.horizontal_wrapped(|ui| {
+                        let fs_ico = if app.fullscreen {
+                            AppIcon::ShellFullscreenExit
+                        } else {
+                            AppIcon::ShellFullscreen
+                        };
+                        let fs_label = if app.fullscreen {
+                            "Salir de pantalla completa"
+                        } else {
+                            "Pantalla completa"
+                        };
+                        if svg_button(ui, p, fs_ico, fs_label).clicked() {
+                            app.toggle_fullscreen(ctx);
+                        }
+                    });
+
+                    ui.add_space(12.0);
                     egui::Frame::none()
                         .fill(p.bg_base)
                         .stroke(Stroke::new(1.0_f32, p.border_strong))
-                        .rounding(Rounding::same(10.0))
+                        .rounding(Rounding::same(10.0_f32))
                         .inner_margin(egui::Margin::same(4.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -441,8 +410,37 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                     }
 
                     ui.separator();
-                    ui.label(egui::RichText::new("🖼 Avatar de perfil (máx. 5 MB · PNG/JPG/GIF/WEBP)").strong());
+                    ui.horizontal(|ui| {
+                        ui.add(svg_image(AppIcon::SettingsCamera, 16.0, p.accent_primary));
+                        ui.label(
+                            egui::RichText::new("Avatar de perfil (máx. 5 MB · PNG/JPG/GIF/WEBP)")
+                                .strong(),
+                        );
+                    });
+                    ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
+                        let av_resp = avatar_widget(
+                            ui,
+                            &app.rt,
+                            &app.server_url,
+                            app.token.as_deref(),
+                            &prof.avatar_url,
+                            &prof.display_name,
+                            p.accent_primary,
+                            64.0,
+                            p,
+                        );
+                        if !prof.avatar_url.is_empty()
+                            && av_resp.interact(egui::Sense::click()).clicked()
+                        {
+                            let url = format!(
+                                "{}{}",
+                                app.server_url.trim_end_matches('/'),
+                                prof.avatar_url
+                            );
+                            app.image_lightbox_modal =
+                                Some((format!("Avatar de @{}", prof.username), url));
+                        }
                         if prof.avatar_url.is_empty() {
                             ui.label(
                                 egui::RichText::new("Sin avatar personalizado")
@@ -450,17 +448,17 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                                     .color(p.text_muted),
                             );
                         } else {
-                            if ui.button("👁 Abrir avatar actual ↗").clicked() {
+                            if svg_button(ui, p, AppIcon::DocsEye, "Ampliar avatar").clicked() {
                                 let url = format!(
                                     "{}{}",
                                     app.server_url.trim_end_matches('/'),
                                     prof.avatar_url
                                 );
-                                ctx.open_url(egui::OpenUrl::new_tab(url));
+                                app.image_lightbox_modal =
+                                    Some((format!("Avatar de @{}", prof.username), url));
                             }
                             if !app.avatar_busy
-                                && ui
-                                    .button(egui::RichText::new("🗑 Quitar avatar").color(p.danger))
+                                && svg_danger_button(ui, p, AppIcon::ShellTrash, "Quitar avatar")
                                     .clicked()
                             {
                                 avatar_action = Some(AvatarAction::Remove);

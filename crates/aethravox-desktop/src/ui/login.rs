@@ -6,10 +6,10 @@ use egui::{Color32, Rounding, Stroke};
 
 use crate::api::{spawn_link_consume, spawn_login, spawn_recover, spawn_register, spawn_reset};
 use crate::app::AethravoxApp;
-use crate::theme::{
-    draw_brand_emblem, paint_ambient_glow, primary_button, secondary_button, segmented_tab,
-    Palette,
+use crate::assets::{
+    brand_logo_image, svg_button, svg_primary_button, AppIcon,
 };
+use crate::theme::{paint_ambient_glow, segmented_tab, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
     let mobile = app.is_mobile_layout(ctx);
@@ -18,22 +18,17 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
         ui.vertical_centered(|ui| {
             ui.add_space(if mobile { 18.0 } else { 38.0 });
 
-            // Emblema con halo ambiental
-            let emblem_sz = if mobile { 62.0 } else { 76.0 };
+            // Logo real de Aethravox Studios con halo ambiental
+            let emblem_sz = if mobile { 64.0 } else { 80.0 };
             let (emblem_rect, _) =
                 ui.allocate_exact_size(egui::vec2(emblem_sz, emblem_sz), egui::Sense::hover());
             paint_ambient_glow(
                 ui.painter(),
                 emblem_rect.center(),
-                emblem_sz * 0.75,
+                emblem_sz * 0.78,
                 p.accent_primary,
             );
-            draw_brand_emblem(
-                ui.painter(),
-                emblem_rect.center(),
-                emblem_sz * 0.38,
-                p,
-            );
+            ui.put(emblem_rect, brand_logo_image(emblem_sz, 16.0));
 
             ui.add_space(10.0);
             ui.label(
@@ -212,7 +207,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                                     "Entrar al Estudio"
                                 };
                                 ui.vertical_centered_justified(|ui| {
-                                    if primary_button(ui, p, btn_label).clicked() {
+                                    let btn_ico = if is_reg {
+                                        AppIcon::FriendsUserPlus
+                                    } else {
+                                        AppIcon::ShellUser
+                                    };
+                                    if svg_primary_button(ui, p, btn_ico, btn_label).clicked() {
                                         app.auth_busy = true;
                                         app.auth_error = None;
                                         app.auth_info = None;
@@ -261,7 +261,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             );
                             ui.add_space(8.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
-                                if secondary_button(ui, p, "Enviar instrucciones").clicked()
+                                if svg_button(ui, p, AppIcon::ShellSend, "Enviar instrucciones")
+                                    .clicked()
                                     && !app.recover_email.trim().is_empty()
                                 {
                                     app.auth_busy = true;
@@ -306,7 +307,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             ui.add_space(12.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
                                 ui.vertical_centered_justified(|ui| {
-                                    if primary_button(ui, p, "Cambiar contraseña").clicked()
+                                    if svg_primary_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ShellLock,
+                                        "Cambiar contraseña",
+                                    )
+                                    .clicked()
                                         && !app.reset_token.trim().is_empty()
                                         && !app.reset_new_password.is_empty()
                                     {
@@ -358,7 +365,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             ui.add_space(14.0);
                             ui.add_enabled_ui(!app.auth_busy, |ui| {
                                 ui.vertical_centered_justified(|ui| {
-                                    if primary_button(ui, p, "Vincular dispositivo").clicked()
+                                    if svg_primary_button(
+                                        ui,
+                                        p,
+                                        AppIcon::SettingsQr,
+                                        "Vincular dispositivo",
+                                    )
+                                    .clicked()
                                         && !app.link_code_input.trim().is_empty()
                                     {
                                         app.auth_busy = true;
@@ -386,7 +399,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                     ui.add_space(10.0);
 
                     ui.horizontal_wrapped(|ui| {
-                        if secondary_button(ui, p, "Modo local").clicked() {
+                        if svg_button(ui, p, AppIcon::AexosDesktop, "Modo local").clicked() {
                             let name: String = if app.login_username.trim().is_empty() {
                                 "Aethravox".to_string()
                             } else {
@@ -394,14 +407,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                             };
                             app.enter_offline_demo(&name, false);
                         }
-                        if secondary_button(ui, p, "Invitado").clicked() {
+                        if svg_button(ui, p, AppIcon::ShellUser, "Invitado").clicked() {
                             app.enter_offline_demo("Invitado", true);
                         }
-                        let mode_lbl = match app.color_mode {
-                            ColorMode::Dark => "Modo claro",
-                            ColorMode::Light => "Modo oscuro",
+                        let (mode_ico, mode_lbl) = match app.color_mode {
+                            ColorMode::Dark => (AppIcon::ShellSun, "Modo claro"),
+                            ColorMode::Light => (AppIcon::ShellMoon, "Modo oscuro"),
                         };
-                        if secondary_button(ui, p, mode_lbl).clicked() {
+                        if svg_button(ui, p, mode_ico, mode_lbl).clicked() {
                             let next = match app.color_mode {
                                 ColorMode::Dark => ColorMode::Light,
                                 ColorMode::Light => ColorMode::Dark,
@@ -468,7 +481,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &
                     }
                 });
                 ui.add_space(12.0);
-                if primary_button(ui, p, "Cerrar").clicked() {
+                if svg_primary_button(ui, p, AppIcon::ShellClose, "Cerrar").clicked() {
                     app.legal_modal = None;
                 }
             });

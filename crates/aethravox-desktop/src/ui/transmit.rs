@@ -1,8 +1,10 @@
 use crate::api::spawn_fetch_transmit_rooms;
 use crate::app::AethravoxApp;
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
 use crate::theme::{
-    badge_pill, card_frame, danger_button, elevated_frame, primary_button, secondary_button,
-    segmented_tab, Palette,
+    badge_pill, card_frame, elevated_frame, segmented_tab, Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
@@ -19,7 +21,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         .show(ui, |ui| {
             card_frame(p).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.heading("📡 Transmitir — Pantalla P2P");
+                    ui.add(svg_image(AppIcon::TransmitAntenna, 22.0, p.accent_primary));
+                    ui.heading("Transmitir — Pantalla P2P");
                     if app.transmit_ws_connected {
                         badge_pill(
                             ui,
@@ -36,10 +39,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if secondary_button(ui, p, "🌐 Web").clicked() {
+                        if svg_button(ui, p, AppIcon::AexosBrowser, "Web").clicked() {
                             ctx.open_url(egui::OpenUrl::new_tab(format!("{base}/transmitir")));
                         }
-                        if secondary_button(ui, p, "↻ Salas activas")
+                        if svg_button(ui, p, AppIcon::ShellRefresh, "Salas activas")
                             .on_hover_text("Actualizar salas en vivo")
                             .clicked()
                         {
@@ -113,7 +116,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         } else {
                             app.transmit_room.trim().to_string()
                         };
-                        if primary_button(ui, p, "📺 Emitir WebRTC").clicked() {
+                        if svg_primary_button(ui, p, AppIcon::TransmitBroadcast, "Emitir WebRTC")
+                            .clicked()
+                        {
                             if app.transmit_room.trim().is_empty() {
                                 app.transmit_room = room_val.clone();
                             }
@@ -122,7 +127,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             }
                             launch_role = Some(("sender", room_val.clone()));
                         }
-                        if secondary_button(ui, p, "👁 Ver transmisión").clicked() {
+                        if svg_button(ui, p, AppIcon::DocsEye, "Ver transmisión").clicked() {
                             if app.transmit_room.trim().is_empty() {
                                 app.transmit_room = room_val.clone();
                             }
@@ -133,12 +138,24 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         }
                         if !app.offline_mode && app.token.is_some() {
                             if app.transmit_ws_connected {
-                                if danger_button(ui, p, "⏹ Cerrar monitor WS").clicked() {
+                                if svg_danger_button(
+                                    ui,
+                                    p,
+                                    AppIcon::ShellClose,
+                                    "Cerrar monitor WS",
+                                )
+                                .clicked()
+                                {
                                     disconnect_ws = true;
                                 }
-                            } else if secondary_button(ui, p, "🔌 Monitor / Control WS")
-                                .on_hover_text("Conectar al canal WebSocket de esta sala para ver espectadores y control remoto")
-                                .clicked()
+                            } else if svg_button(
+                                ui,
+                                p,
+                                AppIcon::TransmitLinkShare,
+                                "Monitor / Control WS",
+                            )
+                            .on_hover_text("Conectar al canal WebSocket de esta sala para ver espectadores y control remoto")
+                            .clicked()
                             {
                                 let pass_val = if app.transmit_password.trim().is_empty() {
                                     "aethra".to_string()
@@ -182,7 +199,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                         .color(p.accent_secondary),
                                 );
                                 if app.transmit_role.as_deref() == Some("sender")
-                                    && secondary_button(ui, p, "✖ Revocar control").clicked()
+                                    && svg_danger_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ShellClose,
+                                        "Revocar control",
+                                    )
+                                    .clicked()
                                 {
                                     let _ = crate::notify::send_transmit_json(
                                         serde_json::json!({ "type": "revoke_control" }).to_string(),
@@ -190,7 +213,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 }
                             });
                         } else if app.transmit_role.as_deref() == Some("receiver") {
-                            if secondary_button(ui, p, "✋ Solicitar control remoto").clicked() {
+                            if svg_button(
+                                ui,
+                                p,
+                                AppIcon::TransmitUsers,
+                                "Solicitar control remoto",
+                            )
+                            .clicked()
+                            {
                                 let _ = crate::notify::send_transmit_json(
                                     serde_json::json!({ "type": "request_control" }).to_string(),
                                 );
@@ -206,7 +236,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             for (pid, pname) in reqs {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(egui::RichText::new(&pname).small());
-                                    if primary_button(ui, p, "✔ Aprobar").clicked() {
+                                    if svg_primary_button(ui, p, AppIcon::ShellCheck, "Aprobar")
+                                        .clicked()
+                                    {
                                         let _ = crate::notify::send_transmit_json(
                                             serde_json::json!({
                                                 "type": "grant_control",
@@ -267,10 +299,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     .small()
                                     .color(p.text_muted),
                                 );
-                                if secondary_button(ui, p, "Elegir").clicked() {
+                                if svg_button(ui, p, AppIcon::ShellCheck, "Elegir").clicked() {
                                     app.transmit_room = r.name.clone();
                                 }
-                                if primary_button(ui, p, "👁 Ver").clicked() {
+                                if svg_primary_button(ui, p, AppIcon::DocsEye, "Ver").clicked() {
                                     app.transmit_room = r.name.clone();
                                     launch_role = Some(("receiver", r.name));
                                 }

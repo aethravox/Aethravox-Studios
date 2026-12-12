@@ -5,7 +5,8 @@ use crate::api::{
     spawn_ticket_detail,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{svg_button, svg_image, svg_primary_button, AppIcon};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -18,9 +19,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let is_guest = app.hub.as_ref().map(|h| h.user.is_guest).unwrap_or(true);
 
     ui.horizontal(|ui| {
-        ui.heading("🛟 Asistencia y Tickets");
+        ui.add(svg_image(AppIcon::SupportLifebuoy, 22.0, p.accent_primary));
+        ui.heading("Asistencia y Tickets");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("↻ Actualizar").clicked() {
+            if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                 refresh = true;
             }
         });
@@ -181,7 +183,7 @@ fn show_ticket_list(
                     .desired_rows(3)
                     .hint_text("Describe tu problema o sugerencia…"),
             );
-            if primary_button(ui, p, "Enviar ticket").clicked()
+            if svg_primary_button(ui, p, AppIcon::SupportTicket, "Enviar ticket").clicked()
                 && !app.ticket_subject.trim().is_empty()
                 && !app.ticket_body.trim().is_empty()
             {
@@ -261,7 +263,7 @@ fn show_ticket_detail(
         ui.set_min_height(ui.available_height());
 
         if show_back {
-            if ui.button("← Tickets").clicked() {
+            if svg_button(ui, p, AppIcon::ShellBack, "Tickets").clicked() {
                 app.mobile_detail_open = false;
             }
             ui.add_space(4.0);
@@ -365,7 +367,7 @@ fn show_ticket_detail(
                         .desired_width((ui.available_width() - 110.0).max(120.0))
                         .hint_text("Responder en el ticket…"),
                 );
-                if primary_button(ui, p, "Responder").clicked()
+                if svg_primary_button(ui, p, AppIcon::SupportReply, "Responder").clicked()
                     && !app.ticket_reply_draft.trim().is_empty()
                 {
                     *send_reply = Some(t.id);

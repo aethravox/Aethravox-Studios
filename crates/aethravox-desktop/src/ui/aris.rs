@@ -6,10 +6,12 @@ use crate::api::{
     spawn_aris_messages, spawn_aris_pin_chat, spawn_aris_send,
 };
 use crate::app::{AethravoxApp, Route};
+use crate::assets::{
+    svg_button, svg_image, svg_primary_button, svg_square_button, AppIcon,
+};
 use crate::pg_workspace::{sanitize_rel_path, PlaygroundMode};
 use crate::theme::{
-    contrast_fg, draw_nav_icon, paint_ambient_glow, secondary_button, segmented_tab, NavIcon,
-    Palette,
+    contrast_fg, paint_ambient_glow, secondary_button, segmented_tab, Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
@@ -317,39 +319,14 @@ fn show_aris_list(
                     Rounding::same(7.0),
                     p.accent_primary.gamma_multiply(0.14),
                 );
-                draw_nav_icon(ui.painter(), ico_r.shrink(5.0), NavIcon::Aris, p.accent_primary);
+                ui.put(ico_r.shrink(5.0), svg_image(AppIcon::ArisSparkle, 16.0, p.accent_primary));
                 ui.label(egui::RichText::new("Aris").heading().strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("+ Nuevo")
-                                    .small()
-                                    .strong()
-                                    .color(contrast_fg(p.accent_primary)),
-                            )
-                            .fill(p.accent_primary)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
-                    {
+                    if svg_primary_button(ui, p, AppIcon::ArisChatNew, "Nuevo").clicked() {
                         *create_chat = true;
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("↻")
-                                    .small()
-                                    .color(p.text_primary),
-                            )
-                            .fill(p.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, p.border_strong))
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(28.0, 28.0)),
-                        )
+                    if svg_square_button(ui, p, AppIcon::ShellRefresh, 28.0)
                         .on_hover_text("Actualizar")
                         .clicked()
                     {
@@ -453,41 +430,34 @@ fn show_aris_list(
                                         },
                                     );
 
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new(if c.pinned {
-                                                    "★"
-                                                } else {
-                                                    "☆"
-                                                })
-                                                .color(if c.pinned {
-                                                    p.accent_primary
-                                                } else {
-                                                    p.text_muted
-                                                }),
-                                            )
-                                            .min_size(egui::vec2(20.0, 24.0))
-                                            .frame(false),
-                                        )
-                                        .on_hover_text(if c.pinned { "Desfijar" } else { "Fijar" })
-                                        .clicked()
-                                    {
+                                    let pin_r = ui
+                                        .add(svg_image(
+                                            AppIcon::ArisPin,
+                                            14.0,
+                                            if c.pinned {
+                                                p.accent_primary
+                                            } else {
+                                                p.text_muted
+                                            },
+                                        ))
+                                        .interact(egui::Sense::click())
+                                        .on_hover_text(if c.pinned { "Desfijar" } else { "Fijar" });
+                                    if pin_r.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if pin_r.clicked() {
                                         *pin_chat = Some(c.id);
                                         acted = true;
                                     }
 
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("×").color(p.text_muted),
-                                            )
-                                            .min_size(egui::vec2(20.0, 24.0))
-                                            .frame(false),
-                                        )
-                                        .on_hover_text("Eliminar chat")
-                                        .clicked()
-                                    {
+                                    let del_r = ui
+                                        .add(svg_image(AppIcon::ShellTrash, 14.0, p.text_muted))
+                                        .interact(egui::Sense::click())
+                                        .on_hover_text("Eliminar chat");
+                                    if del_r.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if del_r.clicked() {
                                         *delete_chat = Some(c.id);
                                         acted = true;
                                     }
@@ -528,7 +498,7 @@ fn show_aris_header_identity(
     p: &Palette,
     show_back: bool,
 ) {
-    if show_back && secondary_button(ui, p, "← Chats").clicked() {
+    if show_back && svg_button(ui, p, AppIcon::ShellBack, "Chats").clicked() {
         app.mobile_detail_open = false;
     }
     let (ico_r, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
@@ -542,11 +512,9 @@ fn show_aris_header_identity(
         Rounding::same(9.0),
         Stroke::new(1.0_f32, p.accent_primary.gamma_multiply(0.35)),
     );
-    draw_nav_icon(
-        ui.painter(),
+    ui.put(
         ico_r.shrink(6.0),
-        NavIcon::Aris,
-        p.accent_primary,
+        svg_image(AppIcon::ArisSparkle, 20.0, p.accent_primary),
     );
 
     ui.vertical(|ui| {
@@ -778,11 +746,13 @@ fn show_aris_pane(
                                                             p.accent_primary.gamma_multiply(0.5),
                                                         ),
                                                     );
-                                                    draw_nav_icon(
-                                                        ui.painter(),
+                                                    ui.put(
                                                         hero_r.shrink(11.0),
-                                                        NavIcon::Aris,
-                                                        p.accent_primary,
+                                                        svg_image(
+                                                            AppIcon::ArisSparkle,
+                                                            32.0,
+                                                            p.accent_primary,
+                                                        ),
                                                     );
                                                     ui.add_space(12.0);
                                                     ui.label(
@@ -939,19 +909,11 @@ fn show_aris_pane(
                                                                     egui::vec2(6.0, 6.0);
                                                                 ui.horizontal(|ui| {
                                                                     if !is_user {
-                                                                        let (sp_r, _) = ui
-                                                                            .allocate_exact_size(
-                                                                                egui::vec2(
-                                                                                    13.0, 13.0,
-                                                                                ),
-                                                                                egui::Sense::hover(),
-                                                                            );
-                                                                        draw_nav_icon(
-                                                                            ui.painter(),
-                                                                            sp_r,
-                                                                            NavIcon::Aris,
+                                                                        ui.add(svg_image(
+                                                                            AppIcon::ArisSparkle,
+                                                                            14.0,
                                                                             p.accent_primary,
-                                                                        );
+                                                                        ));
                                                                     }
                                                                     ui.label(
                                                                         egui::RichText::new(
@@ -1145,16 +1107,11 @@ fn show_aris_pane(
                                                     ))
                                                     .show(ui, |ui| {
                                                         ui.horizontal(|ui| {
-                                                            let (sp_r, _) = ui.allocate_exact_size(
-                                                                egui::vec2(14.0, 14.0),
-                                                                egui::Sense::hover(),
-                                                            );
-                                                            draw_nav_icon(
-                                                                ui.painter(),
-                                                                sp_r,
-                                                                NavIcon::Aris,
+                                                            ui.add(svg_image(
+                                                                AppIcon::ArisThink,
+                                                                15.0,
                                                                 p.accent_primary,
-                                                            );
+                                                            ));
                                                             ui.label(
                                                                 egui::RichText::new(
                                                                     "Aris está redactando…",

@@ -1,6 +1,7 @@
 use crate::api::spawn_fetch_downloads;
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{svg_button, svg_image, svg_primary_button, AppIcon};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -11,9 +12,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         .show(ui, |ui| {
             card_frame(p).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading("⬇ Centro de Descargas");
+                    ui.add(svg_image(AppIcon::DownloadsTray, 22.0, p.accent_primary));
+                    ui.heading("Centro de Descargas");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("↻ Actualizar").clicked() {
+                        if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                             refresh = true;
                         }
                     });
@@ -35,7 +37,16 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             for plat in &app.downloads {
                 card_frame(p).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.heading(format!("{}  {}", plat.icon, plat.name));
+                        let plat_lower = plat.name.to_lowercase();
+                        let plat_ico = if plat_lower.contains("android") {
+                            AppIcon::DownloadsAndroid
+                        } else if plat_lower.contains("web") || plat_lower.contains("wasm") {
+                            AppIcon::DownloadsWasm
+                        } else {
+                            AppIcon::DownloadsDesktopOs
+                        };
+                        ui.add(svg_image(plat_ico, 20.0, p.accent_secondary));
+                        ui.heading(&plat.name);
                         if plat.coming_soon {
                             badge_pill(
                                 ui,
@@ -81,7 +92,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                 .color(p.text_muted),
                                             );
                                         });
-                                        if primary_button(ui, p, "Descargar").clicked() {
+                                        if svg_primary_button(ui, p, AppIcon::DocsDownload, "Descargar")
+                                            .clicked()
+                                        {
                                             let full = if f.url.starts_with("http") {
                                                 f.url.clone()
                                             } else {

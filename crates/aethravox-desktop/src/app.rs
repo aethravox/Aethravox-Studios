@@ -27,8 +27,7 @@ use crate::api::{
     spawn_ticket_detail, ApiEvent, AsyncRt,
 };
 use crate::theme::{
-    apply_theme_for_device, avatar_badge, badge_pill, parse_hex_color, primary_button,
-    secondary_button, Palette,
+    apply_theme_for_device, badge_pill, parse_hex_color, primary_button, secondary_button, Palette,
 };
 use crate::pg_workspace::{
     default_rust_files, default_workspace_dir, CargoStatus, CommandRunnerHandle, PlaygroundMode,
@@ -43,6 +42,14 @@ pub struct ActiveCallState {
     pub call_type: String,
     pub status: String,
     pub connected_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HubViewMode {
+    Home,
+    Explore,
+    Categories,
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +126,10 @@ pub struct AethravoxApp {
     pub hub: Option<HubPayload>,
     pub hub_search: String,
     pub hub_cat_filter: String,
+    pub hub_view_mode: HubViewMode,
+    pub hub_focus_search: bool,
     pub locked_modal: Option<(String, String)>,
+    pub image_lightbox_modal: Option<(String, String)>,
 
     // Chat state
     pub conversations: Vec<ChatConversationDto>,
@@ -494,6 +504,7 @@ impl AethravoxApp {
         rt: AsyncRt,
         initial_profile: DeviceProfile,
     ) -> Self {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let theme = ThemeKind::Aethravox;
         let color_mode = ColorMode::Dark;
         let resolved = if initial_profile == DeviceProfile::Auto {
@@ -590,7 +601,10 @@ impl AethravoxApp {
             hub: None,
             hub_search: String::new(),
             hub_cat_filter: "all".to_string(),
+            hub_view_mode: HubViewMode::Home,
+            hub_focus_search: false,
             locked_modal: None,
+            image_lightbox_modal: None,
             conversations: demo_chat_conversations(),
             active_conv_id: 1,
             chat_messages: demo_chat_messages(),
@@ -927,27 +941,28 @@ impl AethravoxApp {
     }
 
     pub fn resolved_device(&self, ctx: &egui::Context) -> DeviceProfile {
-        if self.device_profile != DeviceProfile::Auto {
-            return self.device_profile;
-        }
         let w = ctx.screen_rect().width();
+        if w > 0.0 && w <= 720.0 {
+            return DeviceProfile::Mobile;
+        }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            if w > 0.0 && w < 900.0 {
+            if w > 0.0 && w <= 900.0 {
                 return DeviceProfile::Mobile;
             }
         }
-        if w > 0.0 && w < 760.0 {
-            DeviceProfile::Mobile
-        } else {
-            DeviceProfile::Desktop
+        if matches!(self.device_profile, DeviceProfile::Tv | DeviceProfile::Pdi) {
+            return self.device_profile;
         }
+        DeviceProfile::Desktop
     }
 
     pub fn is_mobile_layout(&self, ctx: &egui::Context) -> bool {
-        self.resolved_device(ctx) == DeviceProfile::Mobile || ctx.screen_rect().width() < 760.0
+        let w = ctx.screen_rect().width();
+        w > 0.0 && w <= 720.0
     }
 
+    #[allow(dead_code)]
     pub fn set_device_profile(&mut self, ctx: &egui::Context, profile: DeviceProfile) {
         self.device_profile = profile;
         let resolved = self.resolved_device(ctx);
@@ -2405,6 +2420,16 @@ impl AethravoxApp {
                     self.avatar_dropped_name = None;
                     self.avatar_dropped_bytes = None;
                     self.profile_error = None;
+                    if let Some(prev) = self.profile.as_ref().map(|pr| pr.avatar_url.clone()) {
+                        if !prev.is_empty() {
+                            crate::assets::invalidate_remote_image(ctx, &self.server_url, &prev);
+                        }
+                    }
+                    if let Some(prev) = self.hub.as_ref().map(|h| h.user.avatar_url.clone()) {
+                        if !prev.is_empty() {
+                            crate::assets::invalidate_remote_image(ctx, &self.server_url, &prev);
+                        }
+                    }
                     self.status_banner = Some(msg);
                     spawn_fetch_profile(
                         &self.rt,
@@ -3004,20 +3029,17 @@ impl eframe::App for AethravoxApp {
         }
 
         let mobile = self.is_mobile_layout(ctx);
+        if !mobile && self.mobile_menu_open {
+            self.mobile_menu_open = false;
+        }
         let safe_top = if cfg!(any(target_os = "android", target_os = "ios")) {
             14.0
         } else {
-            8.0
+            0.0
         };
-        let top_h = if mobile {
-            58.0 + safe_top
-        } else if matches!(resolved, DeviceProfile::Tv | DeviceProfile::Pdi) {
-            62.0
-        } else {
-            54.0
-        };
+        let top_h = 57.0 + safe_top;
 
-        // Top header bar (estilo preview-look.css: superficie plana + borde inferior fino)
+        // Top header bar (idéntica a base.html + preview-look.css: 57px, superficie plana, borde 1px)
         let screen_r = ctx.screen_rect();
         egui::TopBottomPanel::top("top_header")
             .show_separator_line(false)
@@ -3026,15 +3048,15 @@ impl eframe::App for AethravoxApp {
                 egui::Frame::none()
                     .fill(p.bg_surface)
                     .inner_margin(egui::Margin {
-                        left: 14.0,
-                        right: 14.0,
-                        top: safe_top,
-                        bottom: 8.0,
+                        left: if mobile { 12.0 } else { 20.0 },
+                        right: if mobile { 12.0 } else { 20.0 },
+                        top: safe_top + 10.0,
+                        bottom: 10.0,
                     }),
             )
             .show(ctx, |ui| {
                 ui::sidebar::show_topbar(self, ui, ctx, &p);
-                let y = ui.max_rect().max.y + 7.0;
+                let y = ui.max_rect().max.y + 9.0;
                 ui.painter().line_segment(
                     [egui::pos2(screen_r.min.x, y), egui::pos2(screen_r.max.x, y)],
                     egui::Stroke::new(1.0_f32, p.border_subtle),
@@ -3043,13 +3065,13 @@ impl eframe::App for AethravoxApp {
 
         if mobile && !show_vk {
             let safe_bottom = if cfg!(any(target_os = "android", target_os = "ios")) {
-                14.0
+                12.0
             } else {
-                6.0
+                0.0
             };
             egui::TopBottomPanel::bottom("mobile_nav")
                 .show_separator_line(false)
-                .exact_height(56.0 + safe_bottom)
+                .exact_height(64.0 + safe_bottom)
                 .frame(
                     egui::Frame::none()
                         .fill(p.bg_surface)
@@ -3057,7 +3079,7 @@ impl eframe::App for AethravoxApp {
                             left: 8.0,
                             right: 8.0,
                             top: 6.0,
-                            bottom: safe_bottom,
+                            bottom: safe_bottom + 4.0,
                         }),
                 )
                 .show(ctx, |ui| {
@@ -3069,13 +3091,11 @@ impl eframe::App for AethravoxApp {
                     ui::sidebar::show_mobile_bottom_bar(self, ui, ctx, &p);
                 });
         } else {
-            // Left navigation sidebar (PC / TV / PDI)
+            // Left navigation sidebar (240px / 64px colapsado, idéntico a preview-look.css)
             let side_w = if self.sidebar_collapsed {
-                68.0
-            } else if matches!(resolved, DeviceProfile::Tv | DeviceProfile::Pdi) {
-                268.0
+                64.0
             } else {
-                232.0
+                240.0
             };
             egui::SidePanel::left("left_sidebar")
                 .show_separator_line(false)
@@ -3084,7 +3104,7 @@ impl eframe::App for AethravoxApp {
                 .frame(
                     egui::Frame::none()
                         .fill(p.bg_surface)
-                        .inner_margin(egui::Margin::same(10.0)),
+                        .inner_margin(egui::Margin::symmetric(10.0, 12.0)),
                 )
                 .show(ctx, |ui| {
                     ui::sidebar::show_sidebar(self, ui, ctx, &p);
@@ -3092,8 +3112,8 @@ impl eframe::App for AethravoxApp {
                     let x = r.max.x + 9.0;
                     ui.painter().line_segment(
                         [
-                            egui::pos2(x, r.min.y - 10.0),
-                            egui::pos2(x, r.max.y + 10.0),
+                            egui::pos2(x, r.min.y - 12.0),
+                            egui::pos2(x, r.max.y + 12.0),
                         ],
                         egui::Stroke::new(1.0_f32, p.border_subtle),
                     );
@@ -3196,7 +3216,17 @@ impl eframe::App for AethravoxApp {
                 .show(ctx, |ui| {
                     let rcol = parse_hex_color(&prof.role_color, p.accent_secondary);
                     ui.horizontal_wrapped(|ui| {
-                        avatar_badge(ui, &prof.display, rcol, 42.0, &p);
+                        crate::assets::avatar_widget(
+                            ui,
+                            &self.rt,
+                            &self.server_url,
+                            self.token.as_deref(),
+                            &prof.avatar_url,
+                            &prof.display,
+                            rcol,
+                            52.0,
+                            &p,
+                        );
                         ui.vertical(|ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(egui::RichText::new(&prof.display).heading().strong());
@@ -3221,7 +3251,14 @@ impl eframe::App for AethravoxApp {
                     );
                     if !prof.avatar_url.is_empty() {
                         ui.add_space(4.0);
-                        if ui.button("🖼 Ver avatar en navegador ↗").clicked() {
+                        if crate::assets::svg_button(
+                            ui,
+                            &p,
+                            crate::assets::AppIcon::ChatImage,
+                            "Ampliar avatar",
+                        )
+                        .clicked()
+                        {
                             open_avatar = Some(format!(
                                 "{}{}",
                                 self.server_url.trim_end_matches('/'),
@@ -3275,7 +3312,7 @@ impl eframe::App for AethravoxApp {
                 self.public_profile_modal = None;
             }
             if let Some(url) = open_avatar {
-                ctx.open_url(egui::OpenUrl::new_tab(url));
+                self.image_lightbox_modal = Some((format!("Avatar de @{}", prof.username), url));
             }
             if let Some(uname) = start_dm {
                 self.public_profile_modal = None;
@@ -3391,6 +3428,47 @@ impl eframe::App for AethravoxApp {
                 });
             if !open {
                 self.chat_msg_info = None;
+            }
+        }
+
+        // Visor nativo de imágenes (avatar, adjuntos de chat, grupo, documentos)
+        if let Some((img_title, img_url)) = self.image_lightbox_modal.clone() {
+            let mut open = true;
+            let max_w = (ctx.screen_rect().width() * 0.86).clamp(240.0, 820.0);
+            let max_h = (ctx.screen_rect().height() * 0.72).clamp(200.0, 620.0);
+            egui::Window::new(&img_title)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .max_width(max_w + 32.0)
+                .show(ctx, |ui| {
+                    if let Some(resp) = crate::assets::remote_image_preview(
+                        ui,
+                        &self.rt,
+                        &self.server_url,
+                        self.token.as_deref(),
+                        &img_url,
+                        egui::vec2(max_w, max_h),
+                        10.0,
+                        &p,
+                    ) {
+                        let _ = resp;
+                    } else {
+                        ui.label(egui::RichText::new("Cargando imagen…").color(p.text_muted));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if secondary_button(ui, &p, "Abrir en navegador").clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(img_url.clone()));
+                        }
+                        if primary_button(ui, &p, "Cerrar").clicked() {
+                            self.image_lightbox_modal = None;
+                        }
+                    });
+                });
+            if !open {
+                self.image_lightbox_modal = None;
             }
         }
     }

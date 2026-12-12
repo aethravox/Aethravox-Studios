@@ -2,6 +2,7 @@ use aethravox_core::{PlaygroundFileDto, PlaygroundGenRequest};
 
 use crate::api::spawn_playground_generate;
 use crate::app::AethravoxApp;
+use crate::assets::{svg_image, svg_primary_button, AppIcon};
 #[allow(unused_imports)]
 use crate::pg_workspace::{
     default_rust_files, default_workspace_dir, desktop_compiler_supported, detect_cargo,
@@ -209,6 +210,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     // Cabecera y selector de modo
     card_frame(p).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
+            ui.add(svg_image(AppIcon::PlaygroundCode, 22.0, p.accent_primary));
             ui.heading("Playground");
             for mode in [
                 PlaygroundMode::WebLive,
@@ -240,7 +242,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     ctx.copy_text(full_doc);
                     app.status_banner = Some("HTML completo copiado al portapapeles.".into());
                 }
-                if primary_button(ui, p, "▶ Vista previa en vivo").clicked() {
+                if svg_primary_button(ui, p, AppIcon::PlaygroundRun, "Vista previa en vivo")
+                    .clicked()
+                {
                     let full_doc = format!(
                         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body>{}<script>{}</script></body></html>",
                         app.pg_css, app.pg_html, app.pg_js

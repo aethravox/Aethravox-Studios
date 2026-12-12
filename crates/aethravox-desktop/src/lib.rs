@@ -1,6 +1,7 @@
 pub mod android_ime;
 pub mod api;
 pub mod app;
+pub mod assets;
 pub mod theme;
 pub mod ui;
 pub mod notify;

@@ -25,8 +25,9 @@ use crate::api::{
     spawn_admin_unlock, spawn_admin_update_title, spawn_admin_update_web_html, spawn_admin_user_ips,
 };
 use crate::app::AethravoxApp;
+use crate::assets::{svg_button, svg_image, svg_primary_button, AppIcon};
 use crate::theme::{
-    badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, secondary_button, Palette,
+    badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, Palette,
 };
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
@@ -36,7 +37,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         let mut submit_unlock = false;
         card_frame(p).show(ui, |ui| {
             ui.set_max_width(460.0);
-            ui.heading("🔐 Desbloquear Panel Admin");
+            ui.horizontal(|ui| {
+                ui.add(svg_image(AppIcon::AdminShield, 22.0, p.accent_primary));
+                ui.heading("Desbloquear Panel Admin");
+            });
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(
@@ -64,12 +68,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 let lbl = if app.admin_unlock_busy {
                     "Verificando…"
                 } else {
-                    "🔓 Desbloquear panel"
+                    "Desbloquear panel"
                 };
-                if (primary_button(ui, p, lbl).clicked() || enter) && !app.admin_unlock_busy {
+                if (svg_primary_button(ui, p, AppIcon::ShellLock, lbl).clicked() || enter)
+                    && !app.admin_unlock_busy
+                {
                     submit_unlock = true;
                 }
-                if secondary_button(ui, p, "Volver al Hub").clicked() {
+                if svg_button(ui, p, AppIcon::ShellBack, "Volver al Hub").clicked() {
                     app.navigate_to(&ctx, crate::app::Route::Hub);
                 }
             });
@@ -189,9 +195,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     ui.horizontal(|ui| {
-        ui.heading("🛡 Panel de Administración");
+        ui.add(svg_image(AppIcon::AdminShield, 22.0, p.accent_primary));
+        ui.heading("Panel de Administración");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("🔒 Bloquear").clicked() {
+            if svg_button(ui, p, AppIcon::ShellLock, "Bloquear").clicked() {
                 app.admin_unlock_expires = None;
                 app.admin_overview = None;
                 app.admin_unlock_password.clear();
@@ -205,7 +212,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                 }
             }
-            if ui.button("↻ Actualizar").clicked() {
+            if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                 refresh = true;
             }
         });

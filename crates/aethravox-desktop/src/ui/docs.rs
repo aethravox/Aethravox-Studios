@@ -1,6 +1,9 @@
 use crate::api::{spawn_docs_delete, spawn_fetch_doc_text, spawn_fetch_docs};
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{
+    remote_image_preview, svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 fn is_text_previewable(file_name: &str, file_type: &str) -> bool {
     let ext = file_name
@@ -17,11 +20,25 @@ fn is_text_previewable(file_name: &str, file_type: &str) -> bool {
     ) || matches!(ft.as_str(), "txt" | "md" | "json" | "csv" | "code")
 }
 
+fn is_image_previewable(file_name: &str, file_type: &str) -> bool {
+    let ext = file_name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ft = file_type.to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg"
+    ) || matches!(ft.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "img" | "image")
+}
+
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     let mut refresh = false;
     let mut delete_doc_id: Option<i64> = None;
     let mut fetch_text_doc: Option<(i64, String, String)> = None;
+    let mut open_lightbox: Option<(String, String)> = None;
     let is_admin = app
         .hub
         .as_ref()
@@ -31,13 +48,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     egui::ScrollArea::vertical().id_salt("docs_scroll").show(ui, |ui| {
         card_frame(p).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading("📄 Documentos de Aethravox");
+                ui.add(svg_image(AppIcon::DocsFile, 22.0, p.accent_primary));
+                ui.heading("Documentos de Aethravox");
                 ui.add(
                     egui::TextEdit::singleline(&mut app.docs_search)
                         .desired_width(ui.available_width().min(240.0))
                         .hint_text("Buscar documento…"),
                 );
-                if ui.button("↻ Actualizar").clicked() {
+                if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                     refresh = true;
                 }
             });
@@ -74,9 +92,34 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
         let base = app.server_url.trim_end_matches('/').to_string();
         for d in filtered {
+            let is_img = is_image_previewable(&d.file_name, &d.file_type);
+            let raw_url = format!("{base}/docs/{}/raw", d.id);
             elevated_frame(p).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(&d.icon).size(26.0));
+                    if is_img && !app.offline_mode {
+                        let thumb = remote_image_preview(
+                            ui,
+                            &app.rt,
+                            &app.server_url,
+                            app.token.as_deref(),
+                            &raw_url,
+                            egui::vec2(64.0, 64.0),
+                            p,
+                        );
+                        if thumb.clicked() {
+                            open_lightbox = Some((d.title.clone(), raw_url.clone()));
+                        }
+                    } else {
+                        let icon = if d.file_type.eq_ignore_ascii_case("md")
+                            || d.file_name.to_ascii_lowercase().ends_with(".md")
+                        {
+                            AppIcon::DocsMarkdown
+                        } else {
+                            AppIcon::DocsFile
+                        };
+                        ui.add(svg_image(icon, 26.0, p.accent_primary));
+                    }
+
                     ui.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(&d.title).strong().size(15.5));
@@ -104,15 +147,18 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 .color(p.text_muted),
                         );
                     });
-                    if d.has_preview && ui.button("👁 Vista previa").clicked() {
-                        if is_text_previewable(&d.file_name, &d.file_type) && !app.offline_mode {
+                    if d.has_preview && svg_button(ui, p, AppIcon::DocsEye, "Vista previa").clicked() {
+                        if is_img {
+                            open_lightbox = Some((d.title.clone(), raw_url.clone()));
+                        } else if is_text_previewable(&d.file_name, &d.file_type) && !app.offline_mode
+                        {
                             fetch_text_doc = Some((d.id, d.title.clone(), d.file_name.clone()));
                         } else {
                             let ft = d.file_type.to_ascii_lowercase();
                             let url = if ft == "docx" || ft == "pptx" || ft == "doc" || ft == "ppt" {
                                 format!("{base}/docs/{}/preview", d.id)
                             } else {
-                                format!("{base}/docs/{}/raw", d.id)
+                                raw_url.clone()
                             };
                             #[cfg(target_arch = "wasm32")]
                             {
@@ -124,14 +170,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             }
                         }
                     }
-                    if primary_button(ui, p, "⬇ Descargar").clicked() {
+                    if svg_primary_button(ui, p, AppIcon::DocsDownload, "Descargar").clicked() {
                         let url = format!("{base}/docs/{}/download", d.id);
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                     if is_admin
-                        && ui
-                            .button(egui::RichText::new("🗑 Eliminar").color(p.danger))
-                            .clicked()
+                        && svg_danger_button(ui, p, AppIcon::ShellTrash, "Eliminar").clicked()
                     {
                         delete_doc_id = Some(d.id);
                     }
@@ -141,10 +185,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         }
     });
 
+    if let Some((title, url)) = open_lightbox {
+        app.image_lightbox_modal = Some((title, url));
+    }
+
     if let Some((doc_id, title, fname, content)) = app.doc_preview_modal.clone() {
         let mut open = true;
         let base = app.server_url.trim_end_matches('/').to_string();
-        egui::Window::new(format!("📄 {title}"))
+        egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -154,11 +202,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     if !fname.is_empty() {
                         ui.label(egui::RichText::new(&fname).small().color(p.text_muted));
                     }
-                    if ui.button("📋 Copiar texto").clicked() {
+                    if svg_button(ui, p, AppIcon::DocsFile, "Copiar texto").clicked() {
                         ctx.copy_text(content.clone());
                         app.status_banner = Some("Contenido copiado al portapapeles.".into());
                     }
-                    if ui.button("⬇ Descargar").clicked() {
+                    if svg_primary_button(ui, p, AppIcon::DocsDownload, "Descargar").clicked() {
                         ctx.open_url(egui::OpenUrl::new_tab(format!("{base}/docs/{doc_id}/download")));
                     }
                 });

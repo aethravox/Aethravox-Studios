@@ -6,7 +6,10 @@ use crate::api::{
     spawn_fetch_zlibs_packages, spawn_publish_zlib, spawn_revoke_zlib_token,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -56,7 +59,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     card_frame(p).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("📦 ZLibs — Registro de Librerías Zen");
+            ui.add(svg_image(AppIcon::ZLibsBox, 22.0, p.accent_primary));
+            ui.heading("ZLibs — Registro de Librerías Zen");
             badge_pill(
                 ui,
                 "GitHub + Zen CLI",
@@ -64,7 +68,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 p.accent_secondary,
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("↻ Actualizar").clicked() {
+                if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                     do_search = true;
                     if has_tok {
                         fetch_mine = true;
@@ -131,10 +135,12 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             do_search = true;
                         }
-                        if primary_button(ui, p, "Buscar").clicked() {
+                        if svg_primary_button(ui, p, AppIcon::ShellSearch, "Buscar").clicked() {
                             do_search = true;
                         }
-                        if !app.zlibs_search.is_empty() && ui.button("Limpiar").clicked() {
+                        if !app.zlibs_search.is_empty()
+                            && svg_button(ui, p, AppIcon::ShellClose, "Limpiar").clicked()
+                        {
                             app.zlibs_search.clear();
                             do_search = true;
                         }
@@ -146,17 +152,19 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 if let Some(detail) = app.zlibs_active_detail.clone() {
                     card_frame(p).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("← Volver al listado").clicked() {
+                            if svg_button(ui, p, AppIcon::ShellBack, "Volver al listado").clicked()
+                            {
                                 app.zlibs_active_detail = None;
                             }
-                            ui.heading(format!("📦 {}", detail.package.name));
+                            ui.add(svg_image(AppIcon::ZLibsPackage, 20.0, p.accent_primary));
+                            ui.heading(&detail.package.name);
                             badge_pill(
                                 ui,
                                 &format!("v{}", detail.package.latest_version),
                                 p.accent_secondary.gamma_multiply(0.18),
                                 p.accent_secondary,
                             );
-                            if ui.button("GitHub ↗").clicked() {
+                            if svg_button(ui, p, AppIcon::AexosBrowser, "GitHub ↗").clicked() {
                                 ctx.open_url(egui::OpenUrl::new_tab(detail.package.git_url.clone()));
                             }
                         });
@@ -178,7 +186,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.label(egui::RichText::new("Línea para Make.mz:").small().color(p.text_muted));
                             ui.horizontal_wrapped(|ui| {
                                 ui.monospace(&detail.package.dep_line);
-                                if ui.button("📋 Copiar").clicked() {
+                                if svg_button(ui, p, AppIcon::DocsFile, "Copiar").clicked() {
                                     ctx.copy_text(detail.package.dep_line.clone());
                                     app.status_banner = Some("Línea dep copiada al portapapeles.".into());
                                 }
@@ -280,14 +288,16 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.add_space(6.0);
                             ui.horizontal_wrapped(|ui| {
                                 ui.monospace(&pkg.dep_line);
-                                if ui.button("📋 Copiar dep").clicked() {
+                                if svg_button(ui, p, AppIcon::DocsFile, "Copiar dep").clicked() {
                                     ctx.copy_text(pkg.dep_line.clone());
                                     app.status_banner = Some(format!("Copiado: {}", pkg.dep_line));
                                 }
-                                if ui.button("GitHub ↗").clicked() {
+                                if svg_button(ui, p, AppIcon::AexosBrowser, "GitHub ↗").clicked() {
                                     ctx.open_url(egui::OpenUrl::new_tab(pkg.git_url.clone()));
                                 }
-                                if primary_button(ui, p, "Ver detalles").clicked() {
+                                if svg_primary_button(ui, p, AppIcon::DocsEye, "Ver detalles")
+                                    .clicked()
+                                {
                                     fetch_detail = Some(pkg.name.clone());
                                 }
                             });
@@ -312,7 +322,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 }
 
                 card_frame(p).show(ui, |ui| {
-                    ui.heading("🔑 Generador de Token para Zen CLI");
+                    ui.horizontal(|ui| {
+                        ui.add(svg_image(AppIcon::ZLibsKey, 20.0, p.accent_primary));
+                        ui.heading("Generador de Token para Zen CLI");
+                    });
                     ui.label(
                         egui::RichText::new(
                             "El token se guarda hasheado con SHA-256 en el servidor y solo se muestra en texto plano al crearlo.",
@@ -327,7 +340,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 .desired_width(220.0)
                                 .hint_text("Etiqueta (ej: Portátil Linux)"),
                         );
-                        if primary_button(ui, p, "🔑 Generar Token CLI").clicked() {
+                        if svg_primary_button(ui, p, AppIcon::ZLibsKey, "Generar Token CLI")
+                            .clicked()
+                        {
                             create_token = true;
                         }
                     });
@@ -349,11 +364,20 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 );
                                 ui.monospace(&created.cli_command);
                                 ui.horizontal_wrapped(|ui| {
-                                    if primary_button(ui, p, "📋 Copiar comando zen login").clicked() {
+                                    if svg_primary_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ZLibsTerminal,
+                                        "Copiar comando zen login",
+                                    )
+                                    .clicked()
+                                    {
                                         ctx.copy_text(created.cli_command.clone());
                                         app.status_banner = Some("Comando zen login copiado.".into());
                                     }
-                                    if ui.button("Copiar solo token").clicked() {
+                                    if svg_button(ui, p, AppIcon::DocsFile, "Copiar solo token")
+                                        .clicked()
+                                    {
                                         ctx.copy_text(created.token.clone());
                                         app.status_banner = Some("Token CLI copiado.".into());
                                     }
@@ -385,8 +409,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                                 .small()
                                                 .color(p.text_muted),
                                         );
-                                        if ui
-                                            .button(egui::RichText::new("Revocar").color(p.danger))
+                                        if svg_danger_button(ui, p, AppIcon::ShellTrash, "Revocar")
                                             .clicked()
                                         {
                                             revoke_token_id = Some(t.id);
@@ -573,7 +596,14 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             egui::RichText::new("⏳ Creando repositorio/tag en GitHub y registrando en ZLibs…")
                                 .color(p.accent_secondary),
                         );
-                    } else if primary_button(ui, p, "🚀 Publicar librería").clicked() {
+                    } else if svg_primary_button(
+                        ui,
+                        p,
+                        AppIcon::DocsUpload,
+                        "Publicar librería",
+                    )
+                    .clicked()
+                    {
                         publish_now = true;
                     }
                 });

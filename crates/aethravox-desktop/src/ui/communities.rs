@@ -6,7 +6,10 @@ use crate::api::{
     spawn_fetch_communities,
 };
 use crate::app::{AethravoxApp, Route};
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -19,9 +22,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut invite_for: Option<i64> = None;
 
     ui.horizontal(|ui| {
-        ui.heading("🌐 Comunidades");
+        ui.add(svg_image(AppIcon::CommunitiesGlobe, 22.0, p.accent_primary));
+        ui.heading("Comunidades");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("↻ Actualizar").clicked() {
+            if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                 refresh = true;
             }
         });
@@ -207,7 +211,8 @@ fn show_comm_list(
                     .desired_rows(2)
                     .hint_text("Descripción…"),
             );
-            if primary_button(ui, p, "Crear").clicked() && !app.community_new_name.trim().is_empty()
+            if svg_primary_button(ui, p, AppIcon::ShellPlus, "Crear").clicked()
+                && !app.community_new_name.trim().is_empty()
             {
                 *create_comm = true;
             }
@@ -282,7 +287,7 @@ fn show_comm_detail(
         ui.set_min_height(ui.available_height());
 
         if show_back {
-            if ui.button("← Comunidades").clicked() {
+            if svg_button(ui, p, AppIcon::ShellBack, "Comunidades").clicked() {
                 app.mobile_detail_open = false;
             }
             ui.add_space(4.0);
@@ -296,10 +301,14 @@ fn show_comm_detail(
                     ui.horizontal_wrapped(|ui| {
                         ui.heading(format!("{}  {}", c.icon, c.name));
                         if c.is_member {
-                            if !c.is_owner && ui.button("Salir").clicked() {
+                            if !c.is_owner
+                                && svg_danger_button(ui, p, AppIcon::CommunitiesLeave, "Salir")
+                                    .clicked()
+                            {
                                 *toggle_membership = Some((c.id, false));
                             }
-                        } else if primary_button(ui, p, "Unirse").clicked() {
+                        } else if svg_primary_button(ui, p, AppIcon::ShellPlus, "Unirse").clicked()
+                        {
                             *toggle_membership = Some((c.id, true));
                         }
                     });
@@ -325,7 +334,9 @@ fn show_comm_detail(
                                         );
                                     }
                                 });
-                                if primary_button(ui, p, "Abrir chat").clicked() {
+                                if svg_primary_button(ui, p, AppIcon::ChatBubble, "Abrir chat")
+                                    .clicked()
+                                {
                                     *open_group_chat = Some(g.id);
                                 }
                             });
@@ -344,7 +355,13 @@ fn show_comm_detail(
                                 egui::TextEdit::singleline(&mut app.community_group_desc)
                                     .hint_text("Descripción opcional"),
                             );
-                            if primary_button(ui, p, "Crear grupo").clicked()
+                            if svg_primary_button(
+                                ui,
+                                p,
+                                AppIcon::CommunitiesChannelPlus,
+                                "Crear grupo",
+                            )
+                            .clicked()
                                 && !app.community_group_name.trim().is_empty()
                             {
                                 *create_group_for = Some(c.id);
@@ -381,7 +398,13 @@ fn show_comm_detail(
                                     }
                                 }
                                 if !app.community_invite_selected.is_empty()
-                                    && primary_button(ui, p, "Enviar invitaciones").clicked()
+                                    && svg_primary_button(
+                                        ui,
+                                        p,
+                                        AppIcon::CommunitiesInvite,
+                                        "Enviar invitaciones",
+                                    )
+                                    .clicked()
                                 {
                                     *invite_for = Some(c.id);
                                 }

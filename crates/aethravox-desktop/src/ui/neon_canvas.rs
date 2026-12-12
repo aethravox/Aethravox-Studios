@@ -1,13 +1,15 @@
 use egui::{Color32, Rounding, Stroke};
 
 use crate::app::{AethravoxApp, NeonStroke};
+use crate::assets::{svg_button, svg_danger_button, svg_image, AppIcon};
 use crate::theme::{card_frame, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     card_frame(p).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("🎨 Pizarra / Neon Canvas");
+            ui.add(svg_image(AppIcon::CanvasBoard, 20.0, p.accent_primary));
+            ui.heading("Pizarra / Neon Canvas");
             ui.separator();
 
             // Modos de tablero (pensado para aulas PDI y modo neón)
@@ -61,16 +63,20 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.add(egui::Slider::new(&mut app.neon_width, 1.5..=18.0).text("Grosor"));
 
-            if ui.button("↶ Deshacer").clicked() {
+            if svg_button(ui, p, AppIcon::CanvasUndo, "Deshacer").clicked() {
                 app.neon_strokes.pop();
                 app.neon_active_stroke = None;
             }
-            if ui.button("🗑 Limpiar").clicked() {
+            if svg_danger_button(ui, p, AppIcon::ShellTrash, "Limpiar").clicked() {
                 app.neon_strokes.clear();
                 app.neon_active_stroke = None;
             }
-            let fs_lbl = if app.fullscreen { "🗗 Ventana" } else { "⛶ Pantalla PDI" };
-            if ui.button(fs_lbl).clicked() {
+            let (fs_ico, fs_lbl) = if app.fullscreen {
+                (AppIcon::ShellFullscreenExit, "Ventana")
+            } else {
+                (AppIcon::ShellFullscreen, "Pantalla completa")
+            };
+            if svg_button(ui, p, fs_ico, fs_lbl).clicked() {
                 app.toggle_fullscreen(&ctx);
             }
         });

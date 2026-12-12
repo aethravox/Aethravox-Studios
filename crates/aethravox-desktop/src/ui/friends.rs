@@ -5,7 +5,10 @@ use crate::api::{
     spawn_send_friend_request, spawn_start_dm,
 };
 use crate::app::{AethravoxApp, Route};
-use crate::theme::{badge_pill, card_frame, elevated_frame, parse_hex_color, primary_button, Palette};
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
+use crate::theme::{badge_pill, card_frame, elevated_frame, parse_hex_color, Palette};
 
 pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
@@ -18,9 +21,10 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
 
     egui::ScrollArea::vertical().id_salt("friends_scroll").show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.heading("👥 Amigos");
+            ui.add(svg_image(AppIcon::FriendsGroup, 22.0, p.accent_primary));
+            ui.heading("Amigos");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("↻ Actualizar").clicked() {
+                if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                     trigger_refresh = true;
                 }
             });
@@ -50,13 +54,16 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     .small()
                                     .color(p.text_muted),
                             );
-                            if ui.button("👤 Perfil").clicked() {
+                            if svg_button(ui, p, AppIcon::ShellUser, "Perfil").clicked() {
                                 view_profile_user = Some(req.username.clone());
                             }
-                            if primary_button(ui, p, "Aceptar").clicked() {
+                            if svg_primary_button(ui, p, AppIcon::FriendsUserCheck, "Aceptar")
+                                .clicked()
+                            {
                                 friend_act = Some(("accept", req.id));
                             }
-                            if ui.button("Rechazar").clicked() {
+                            if svg_danger_button(ui, p, AppIcon::FriendsUserX, "Rechazar").clicked()
+                            {
                                 friend_act = Some(("reject", req.id));
                             }
                         });
@@ -232,16 +239,13 @@ fn show_friends_list(
                         );
                     });
 
-                    if ui.button("👤 Perfil").clicked() {
+                    if svg_button(ui, p, AppIcon::ShellUser, "Perfil").clicked() {
                         *view_profile_user = Some(f.username.clone());
                     }
-                    if primary_button(ui, p, "💬 Chat").clicked() {
+                    if svg_primary_button(ui, p, AppIcon::ChatBubble, "Chat").clicked() {
                         *start_dm_user = Some(f.username.clone());
                     }
-                    if ui
-                        .button(egui::RichText::new("Eliminar").color(p.danger))
-                        .clicked()
-                    {
+                    if svg_danger_button(ui, p, AppIcon::ShellTrash, "Eliminar").clicked() {
                         *friend_act = Some(("remove", f.id));
                     }
                 });
@@ -270,7 +274,7 @@ fn show_friends_add(
                     .desired_width((ui.available_width() - 135.0).max(120.0))
                     .hint_text("Usuario exacto…"),
             );
-            if primary_button(ui, p, "Enviar solicitud").clicked() {
+            if svg_primary_button(ui, p, AppIcon::FriendsUserPlus, "Enviar solicitud").clicked() {
                 let target = app.friends_direct_user.trim().to_string();
                 if !target.is_empty() {
                     *send_req_user = Some(target);
@@ -285,12 +289,12 @@ fn show_friends_add(
             let enter = ui
                 .add(
                     egui::TextEdit::singleline(&mut app.friends_search_q)
-                        .desired_width((ui.available_width() - 90.0).max(120.0))
+                        .desired_width((ui.available_width() - 104.0).max(120.0))
                         .hint_text("Nombre o @usuario…"),
                 )
                 .lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Buscar").clicked() || enter {
+            if svg_button(ui, p, AppIcon::ShellSearch, "Buscar").clicked() || enter {
                 *run_search = true;
             }
         });
@@ -309,10 +313,11 @@ fn show_friends_add(
                                 .small()
                                 .color(p.text_muted),
                         );
-                        if ui.button("👤 Perfil").clicked() {
+                        if svg_button(ui, p, AppIcon::ShellUser, "Perfil").clicked() {
                             *view_profile_user = Some(u.username.clone());
                         }
-                        if ui.button("+ Agregar").clicked() {
+                        if svg_primary_button(ui, p, AppIcon::FriendsUserPlus, "Agregar").clicked()
+                        {
                             *send_req_user = Some(u.username.clone());
                         }
                     });

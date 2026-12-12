@@ -3,7 +3,10 @@ use crate::api::{
     spawn_react_video, spawn_subscribe_channel, spawn_view_video,
 };
 use crate::app::AethravoxApp;
-use crate::theme::{badge_pill, card_frame, elevated_frame, primary_button, Palette};
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, AppIcon,
+};
+use crate::theme::{badge_pill, card_frame, elevated_frame, Palette};
 
 #[allow(dead_code)]
 enum UploadAction {
@@ -62,7 +65,8 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
         .show(ui, |ui| {
             card_frame(p).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.heading("📺 aexTube");
+                    ui.add(svg_image(AppIcon::AexTubeLogo, 22.0, p.accent_primary));
+                    ui.heading("aexTube");
                     for (key, label) in [("all", "Todos"), ("videos", "Vídeos"), ("shorts", "Shorts")]
                     {
                         if ui
@@ -72,18 +76,15 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             app.aextube_filter = key.to_string();
                         }
                     }
-                    let up_lbl = if app.aextube_upload_open {
-                        "✕ Cerrar subida"
+                    let (up_ico, up_lbl) = if app.aextube_upload_open {
+                        (AppIcon::ShellClose, "Cerrar subida")
                     } else {
-                        "⬆ Subir vídeo"
+                        (AppIcon::DocsUpload, "Subir vídeo")
                     };
-                    if ui
-                        .selectable_label(app.aextube_upload_open, up_lbl)
-                        .clicked()
-                    {
+                    if svg_button(ui, p, up_ico, up_lbl).clicked() {
                         app.aextube_upload_open = !app.aextube_upload_open;
                     }
-                    if ui.button("↻ Actualizar").clicked() {
+                    if svg_button(ui, p, AppIcon::ShellRefresh, "Actualizar").clicked() {
                         refresh = true;
                     }
                 });
@@ -148,9 +149,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     let pub_lbl = if app.aextube_up_busy {
                         "Subiendo…"
                     } else {
-                        "📤 Publicar"
+                        "Publicar"
                     };
-                    if primary_button(ui, p, pub_lbl).clicked() && !app.aextube_up_busy {
+                    if svg_primary_button(ui, p, AppIcon::DocsUpload, pub_lbl).clicked()
+                        && !app.aextube_up_busy
+                    {
                         let title = app.aextube_up_title.trim().to_string();
                         if title.is_empty() {
                             app.aextube_error = Some("El título es obligatorio.".into());
@@ -242,34 +245,51 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.horizontal_wrapped(|ui| {
                                 let liked = v.user_reaction.as_deref() == Some("like");
                                 let disliked = v.user_reaction.as_deref() == Some("dislike");
-                                if ui
-                                    .selectable_label(liked, format!("👍 {}", v.likes))
-                                    .clicked()
+                                if svg_button(
+                                    ui,
+                                    p,
+                                    AppIcon::AexTubeThumbsUp,
+                                    &if liked {
+                                        format!("{} ✓", v.likes)
+                                    } else {
+                                        format!("{}", v.likes)
+                                    },
+                                )
+                                .clicked()
                                 {
                                     react_action = Some((v.id, "like"));
                                 }
-                                if ui
-                                    .selectable_label(disliked, format!("👎 {}", v.dislikes))
-                                    .clicked()
+                                if svg_button(
+                                    ui,
+                                    p,
+                                    AppIcon::AexTubeThumbsDown,
+                                    &if disliked {
+                                        format!("{} ✓", v.dislikes)
+                                    } else {
+                                        format!("{}", v.dislikes)
+                                    },
+                                )
+                                .clicked()
                                 {
                                     react_action = Some((v.id, "dislike"));
                                 }
-                                let sub_label = if v.subscribed {
-                                    "✓ Suscrito"
+                                let (sub_ico, sub_label) = if v.subscribed {
+                                    (AppIcon::ShellCheck, "Suscrito")
                                 } else {
-                                    "Suscribirse"
+                                    (AppIcon::AexTubeBell, "Suscribirse")
                                 };
-                                if ui.selectable_label(v.subscribed, sub_label).clicked() {
+                                if svg_button(ui, p, sub_ico, sub_label).clicked() {
                                     subscribe_author = Some(v.author.clone());
                                 }
                                 if (v.user_id == my_id || is_admin)
-                                    && ui
-                                        .button(egui::RichText::new("🗑 Eliminar").color(p.danger))
+                                    && svg_danger_button(ui, p, AppIcon::ShellTrash, "Eliminar")
                                         .clicked()
                                 {
                                     delete_id = Some(v.id);
                                 }
-                                if primary_button(ui, p, "▶ Reproducir").clicked() {
+                                if svg_primary_button(ui, p, AppIcon::AexTubePlay, "Reproducir")
+                                    .clicked()
+                                {
                                     watch_video = Some((v.id, v.title.clone(), v.author.clone(), v.file_path.clone()));
                                 }
                             });

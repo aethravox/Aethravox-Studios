@@ -10,13 +10,16 @@ use crate::api::{
     spawn_chat_group_remove_member, spawn_chat_group_transfer, spawn_chat_group_update_info,
     spawn_chat_message_info, spawn_chat_upload_media_bytes, spawn_chat_upload_media_path,
     spawn_create_group, spawn_delete_message, spawn_edit_message, spawn_fetch_public_profile,
-    spawn_start_dm,
+    spawn_start_dm, AsyncRt,
 };
 use crate::app::AethravoxApp;
+use crate::assets::{
+    remote_image_preview, svg_button, svg_danger_button, svg_image, svg_primary_button,
+    svg_square_button, AppIcon,
+};
 use crate::theme::{
-    avatar_badge, badge_pill, contrast_fg, danger_button, draw_nav_icon, elevated_frame,
-    paint_ambient_glow, parse_hex_color, primary_button, secondary_button, segmented_tab,
-    NavIcon, Palette,
+    avatar_badge, badge_pill, contrast_fg, danger_button, elevated_frame, paint_ambient_glow,
+    parse_hex_color, primary_button, secondary_button, segmented_tab, Palette,
 };
 
 enum GroupAction {
@@ -91,6 +94,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
     let mut media_action: Option<ChatMediaAction> = None;
     let mut view_profile_user: Option<String> = None;
     let mut open_media_url: Option<String> = None;
+    let mut open_lightbox: Option<(String, String)> = None;
     let mut start_call_mode: Option<(i64, String, &'static str)> = None;
     let mut hangup_call = false;
 
@@ -178,6 +182,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         &mut media_action,
                         &mut view_profile_user,
                         &mut open_media_url,
+                        &mut open_lightbox,
                         &mut start_call_mode,
                         &mut hangup_call,
                     );
@@ -236,6 +241,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                 &mut media_action,
                                 &mut view_profile_user,
                                 &mut open_media_url,
+                                &mut open_lightbox,
                                 &mut start_call_mode,
                                 &mut hangup_call,
                             );
@@ -245,6 +251,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
 
+    if let Some((title, url)) = open_lightbox {
+        app.image_lightbox_modal = Some((title, url));
+    }
     if let Some(url) = open_media_url {
         ctx.open_url(egui::OpenUrl::new_tab(url));
     }
@@ -579,26 +588,47 @@ fn is_media_message(content: &str) -> bool {
 
 fn render_message_content(
     ui: &mut egui::Ui,
+    rt: &AsyncRt,
     p: &Palette,
     server_url: &str,
+    token: Option<&str>,
     content: &str,
     open_media_url: &mut Option<String>,
+    open_lightbox: &mut Option<(String, String)>,
 ) {
     if let Some(url) = content
         .strip_prefix("[IMG]")
         .or_else(|| content.strip_prefix("[IMAGE]"))
     {
+        let resolved = resolve_media_url(server_url, url);
         egui::Frame::none()
             .fill(p.bg_base)
             .stroke(Stroke::new(1.0_f32, p.border_subtle))
             .rounding(Rounding::same(10.0))
-            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .inner_margin(egui::Margin::symmetric(8.0, 8.0))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Imagen adjunta").strong().small());
-                    if secondary_button(ui, p, "Abrir ↗").clicked() {
-                        *open_media_url = Some(resolve_media_url(server_url, url));
+                ui.vertical(|ui| {
+                    let img_resp = remote_image_preview(
+                        ui,
+                        rt,
+                        server_url,
+                        token,
+                        &resolved,
+                        egui::vec2(240.0, 175.0),
+                        p,
+                    );
+                    if img_resp.clicked() {
+                        *open_lightbox = Some(("Imagen en chat".to_string(), resolved.clone()));
                     }
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if svg_button(ui, p, AppIcon::DocsEye, "Ampliar").clicked() {
+                            *open_lightbox = Some(("Imagen en chat".to_string(), resolved.clone()));
+                        }
+                        if svg_button(ui, p, AppIcon::DocsDownload, "Abrir ↗").clicked() {
+                            *open_media_url = Some(resolved);
+                        }
+                    });
                 });
             });
     } else if let Some(rest) = content.strip_prefix("[VOICE]") {
@@ -610,13 +640,14 @@ fn render_message_content(
             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.add(svg_image(AppIcon::ChatMic, 16.0, p.accent_primary));
                     let lbl = if dur.trim().is_empty() {
                         "Nota de voz".to_string()
                     } else {
                         format!("Nota de voz ({}s)", dur.trim())
                     };
                     ui.label(egui::RichText::new(lbl).strong().small());
-                    if secondary_button(ui, p, "Escuchar ↗").clicked() {
+                    if svg_button(ui, p, AppIcon::AexTubePlay, "Escuchar").clicked() {
                         *open_media_url = Some(resolve_media_url(server_url, url));
                     }
                 });
@@ -647,8 +678,9 @@ fn render_message_content(
             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.add(svg_image(AppIcon::DocsFile, 16.0, p.accent_secondary));
                     ui.label(egui::RichText::new(format!("{name}{size_label}")).strong().small());
-                    if secondary_button(ui, p, "Descargar ↗").clicked() {
+                    if svg_button(ui, p, AppIcon::DocsDownload, "Descargar").clicked() {
                         *open_media_url = Some(resolve_media_url(server_url, url));
                     }
                 });
@@ -699,37 +731,13 @@ fn show_conv_list(
                     Rounding::same(7.0),
                     p.accent_primary.gamma_multiply(0.14),
                 );
-                draw_nav_icon(ui.painter(), ico_r.shrink(5.0), NavIcon::Chat, p.accent_primary);
+                ui.put(ico_r.shrink(5.0), svg_image(AppIcon::ChatBubble, 16.0, p.accent_primary));
                 ui.label(egui::RichText::new("Mensajes").heading().strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let toggle_lbl = if app.chat_new_panel { "Cerrar" } else { "+ Nuevo" };
                     let clicked = if app.chat_new_panel {
-                        ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(toggle_lbl)
-                                    .small()
-                                    .color(p.text_primary),
-                            )
-                            .fill(p.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, p.border_strong))
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
+                        svg_button(ui, p, AppIcon::ShellClose, "Cerrar").clicked()
                     } else {
-                        ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(toggle_lbl)
-                                    .small()
-                                    .strong()
-                                    .color(contrast_fg(p.accent_primary)),
-                            )
-                            .fill(p.accent_primary)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
+                        svg_primary_button(ui, p, AppIcon::ShellPlus, "Nuevo").clicked()
                     };
                     if clicked {
                         app.chat_new_panel = !app.chat_new_panel;
@@ -948,6 +956,7 @@ fn show_chat_pane(
     media_action: &mut Option<ChatMediaAction>,
     view_profile_user: &mut Option<String>,
     open_media_url: &mut Option<String>,
+    open_lightbox: &mut Option<(String, String)>,
     start_call_mode: &mut Option<(i64, String, &'static str)>,
     hangup_call: &mut bool,
 ) {
@@ -973,11 +982,9 @@ fn show_chat_pane(
                         Rounding::same(15.0),
                         Stroke::new(1.2_f32, p.accent_primary.gamma_multiply(0.5)),
                     );
-                    draw_nav_icon(
-                        ui.painter(),
-                        hero_r.shrink(12.0),
-                        NavIcon::Chat,
-                        p.accent_primary,
+                    ui.put(
+                        hero_r.shrink(13.0),
+                        svg_image(AppIcon::ChatBubble, 32.0, p.accent_primary),
                     );
                     ui.add_space(14.0);
                     ui.label(
@@ -993,7 +1000,7 @@ fn show_chat_pane(
                         .color(p.text_secondary),
                     );
                     ui.add_space(14.0);
-                    if primary_button(ui, p, "+ Nueva conversación").clicked() {
+                    if svg_primary_button(ui, p, AppIcon::ShellPlus, "Nueva conversación").clicked() {
                         app.chat_new_panel = true;
                         if show_back {
                             app.mobile_detail_open = false;
@@ -1021,7 +1028,7 @@ fn show_chat_pane(
                     ui.set_width((width - 40.0).max(120.0));
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
                     ui.horizontal_wrapped(|ui| {
-                        if show_back && secondary_button(ui, p, "← Chats").clicked() {
+                        if show_back && svg_button(ui, p, AppIcon::ShellBack, "Chats").clicked() {
                             app.mobile_detail_open = false;
                         }
                         avatar_badge(
@@ -1115,7 +1122,7 @@ fn show_chat_pane(
                                     }
                                 }
                                 if !is_group && !app.offline_mode {
-                                    if secondary_button(ui, p, "🖥")
+                                    if svg_square_button(ui, p, AppIcon::ChatScreen, 30.0)
                                         .on_hover_text("Llamada compartiendo pantalla")
                                         .clicked()
                                     {
@@ -1125,7 +1132,7 @@ fn show_chat_pane(
                                             "screen",
                                         ));
                                     }
-                                    if secondary_button(ui, p, "📹")
+                                    if svg_square_button(ui, p, AppIcon::ChatVideo, 30.0)
                                         .on_hover_text("Videollamada WebRTC")
                                         .clicked()
                                     {
@@ -1135,7 +1142,7 @@ fn show_chat_pane(
                                             "video",
                                         ));
                                     }
-                                    if secondary_button(ui, p, "📞")
+                                    if svg_square_button(ui, p, AppIcon::ChatPhone, 30.0)
                                         .on_hover_text("Llamada de voz WebRTC")
                                         .clicked()
                                     {
@@ -1170,9 +1177,9 @@ fn show_chat_pane(
                     })
                     .unwrap_or_else(|| call.status.clone());
                 let icon = match call.call_type.as_str() {
-                    "voice" => "📞",
-                    "screen" => "🖥",
-                    _ => "📹",
+                    "voice" => AppIcon::ChatPhone,
+                    "screen" => AppIcon::ChatScreen,
+                    _ => AppIcon::ChatVideo,
                 };
                 egui::Frame::none()
                     .fill(p.accent_primary.gamma_multiply(0.12))
@@ -1180,16 +1187,18 @@ fn show_chat_pane(
                     .show(ui, |ui| {
                         ui.set_width((width - 40.0).max(120.0));
                         ui.horizontal_wrapped(|ui| {
+                            ui.add(svg_image(icon, 16.0, p.accent_primary));
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "{icon} Llamada con {} · {elapsed}",
+                                    "Llamada con {} · {elapsed}",
                                     call.peer_name
                                 ))
                                 .strong()
                                 .color(p.accent_primary),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if danger_button(ui, p, "📵 Colgar").clicked() {
+                                if svg_danger_button(ui, p, AppIcon::ChatHangup, "Colgar").clicked()
+                                {
                                     *hangup_call = true;
                                 }
                             });
@@ -1218,7 +1227,7 @@ fn show_chat_pane(
                             group_action,
                             media_action,
                             view_profile_user,
-                            open_media_url,
+                            open_lightbox,
                         );
                     });
                 return;
@@ -1371,12 +1380,12 @@ fn show_chat_pane(
 
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
-                                let attach_lbl = if app.chat_attach_open {
-                                    "× Adjunto"
+                                let (att_ico, att_lbl) = if app.chat_attach_open {
+                                    (AppIcon::ShellClose, "Adjunto")
                                 } else {
-                                    "+ Adjuntar"
+                                    (AppIcon::ChatPaperclip, "Adjuntar")
                                 };
-                                if secondary_button(ui, p, attach_lbl)
+                                if svg_button(ui, p, att_ico, att_lbl)
                                     .on_hover_text("Adjuntar imagen o archivo")
                                     .clicked()
                                 {
@@ -1614,57 +1623,60 @@ fn show_chat_pane(
                                                                             egui::Align::Center,
                                                                         ),
                                                                         |ui| {
-                                                                            if ui
-                                                                                .add(
-                                                                                    egui::Button::new(
-                                                                                        egui::RichText::new("ⓘ")
-                                                                                            .small()
-                                                                                            .color(p.text_muted),
-                                                                                    )
-                                                                                    .min_size(egui::vec2(18.0, 18.0))
-                                                                                    .frame(false),
-                                                                                )
-                                                                                .on_hover_text("Info del mensaje")
-                                                                                .clicked()
-                                                                            {
+                                                                            let info_r = ui
+                                                                                .add(svg_image(
+                                                                                    AppIcon::ChatInfo,
+                                                                                    13.0,
+                                                                                    p.text_muted,
+                                                                                ))
+                                                                                .interact(egui::Sense::click())
+                                                                                .on_hover_text("Info del mensaje");
+                                                                            if info_r.hovered() {
+                                                                                ui.ctx().set_cursor_icon(
+                                                                                    egui::CursorIcon::PointingHand,
+                                                                                );
+                                                                            }
+                                                                            if info_r.clicked() {
                                                                                 *info_msg = Some(m.id);
                                                                             }
                                                                             if m.is_mine
                                                                                 && m.content
                                                                                     != "🚫 Mensaje eliminado"
                                                                             {
-                                                                                if ui
-                                                                                    .add(
-                                                                                        egui::Button::new(
-                                                                                            egui::RichText::new("×")
-                                                                                                .small()
-                                                                                                .color(p.danger),
-                                                                                        )
-                                                                                        .min_size(egui::vec2(18.0, 18.0))
-                                                                                        .frame(false),
-                                                                                    )
-                                                                                    .on_hover_text("Eliminar mensaje")
-                                                                                    .clicked()
-                                                                                {
+                                                                                let del_r = ui
+                                                                                    .add(svg_image(
+                                                                                        AppIcon::ShellTrash,
+                                                                                        13.0,
+                                                                                        p.danger,
+                                                                                    ))
+                                                                                    .interact(egui::Sense::click())
+                                                                                    .on_hover_text("Eliminar mensaje");
+                                                                                if del_r.hovered() {
+                                                                                    ui.ctx().set_cursor_icon(
+                                                                                        egui::CursorIcon::PointingHand,
+                                                                                    );
+                                                                                }
+                                                                                if del_r.clicked() {
                                                                                     *delete_msg = Some(m.id);
                                                                                     if app.chat_editing_id == Some(m.id) {
                                                                                         app.chat_editing_id = None;
                                                                                         app.chat_edit_draft.clear();
                                                                                     }
                                                                                 }
-                                                                                if ui
-                                                                                    .add(
-                                                                                        egui::Button::new(
-                                                                                            egui::RichText::new("✎")
-                                                                                                .small()
-                                                                                                .color(p.text_muted),
-                                                                                        )
-                                                                                        .min_size(egui::vec2(18.0, 18.0))
-                                                                                        .frame(false),
-                                                                                    )
-                                                                                    .on_hover_text("Editar mensaje")
-                                                                                    .clicked()
-                                                                                {
+                                                                                let edit_r = ui
+                                                                                    .add(svg_image(
+                                                                                        AppIcon::ShellEdit,
+                                                                                        13.0,
+                                                                                        p.text_muted,
+                                                                                    ))
+                                                                                    .interact(egui::Sense::click())
+                                                                                    .on_hover_text("Editar mensaje");
+                                                                                if edit_r.hovered() {
+                                                                                    ui.ctx().set_cursor_icon(
+                                                                                        egui::CursorIcon::PointingHand,
+                                                                                    );
+                                                                                }
+                                                                                if edit_r.clicked() {
                                                                                     app.chat_editing_id = Some(m.id);
                                                                                     app.chat_edit_draft = m.content.clone();
                                                                                 }
@@ -1726,10 +1738,13 @@ fn show_chat_pane(
                                                                 } else {
                                                                     render_message_content(
                                                                         ui,
+                                                                        &app.rt,
                                                                         p,
                                                                         &app.server_url,
+                                                                        app.token.as_deref(),
                                                                         &m.content,
                                                                         open_media_url,
+                                                                        open_lightbox,
                                                                     );
                                                                 }
                                                             });
@@ -1754,7 +1769,7 @@ fn show_group_manage_panel(
     group_action: &mut Option<GroupAction>,
     media_action: &mut Option<ChatMediaAction>,
     view_profile_user: &mut Option<String>,
-    open_media_url: &mut Option<String>,
+    open_lightbox: &mut Option<(String, String)>,
 ) {
     let dto: ChatGroupManageDto = match &app.chat_group_manage {
         Some(d) => d.clone(),
@@ -1781,10 +1796,25 @@ fn show_group_manage_panel(
             // Información del grupo
             elevated_frame(p).show(ui, |ui| {
                 ui.label(egui::RichText::new("Información del grupo").strong());
-                if !dto.image_url.is_empty()
-                    && secondary_button(ui, p, "Ver imagen del grupo ↗").clicked()
-                {
-                    *open_media_url = Some(resolve_media_url(&app.server_url, &dto.image_url));
+                if !dto.image_url.is_empty() {
+                    let resolved = resolve_media_url(&app.server_url, &dto.image_url);
+                    ui.horizontal_wrapped(|ui| {
+                        let thumb = remote_image_preview(
+                            ui,
+                            &app.rt,
+                            &app.server_url,
+                            app.token.as_deref(),
+                            &resolved,
+                            egui::vec2(72.0, 72.0),
+                            p,
+                        );
+                        if thumb.clicked() {
+                            *open_lightbox = Some((dto.name.clone(), resolved.clone()));
+                        }
+                        if svg_button(ui, p, AppIcon::DocsEye, "Ampliar imagen").clicked() {
+                            *open_lightbox = Some((dto.name.clone(), resolved));
+                        }
+                    });
                 }
                 if dto.can_edit_group_info {
                     ui.add(

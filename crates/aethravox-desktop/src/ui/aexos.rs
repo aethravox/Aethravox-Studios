@@ -9,6 +9,9 @@ use crate::api::{
     spawn_aexos_switch,
 };
 use crate::app::{AethravoxApp, Route};
+use crate::assets::{
+    svg_button, svg_danger_button, svg_image, svg_primary_button, svg_square_button, AppIcon,
+};
 use crate::theme::{
     avatar_badge, badge_pill, card_frame, danger_button, elevated_frame, primary_button,
     secondary_button, Palette,
@@ -69,6 +72,7 @@ struct AppMeta {
     id: &'static str,
     app_type: AexOsAppType,
     icon: &'static str,
+    svg_icon: AppIcon,
     name: &'static str,
     short_name: &'static str,
     default_size: Vec2,
@@ -79,6 +83,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "files",
         app_type: AexOsAppType::Explorer,
         icon: "📁",
+        svg_icon: AppIcon::AexosFolder,
         name: "Explorador de Archivos",
         short_name: "Archivos",
         default_size: Vec2::new(540.0, 380.0),
@@ -87,6 +92,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "terminal",
         app_type: AexOsAppType::Terminal,
         icon: "💻",
+        svg_icon: AppIcon::PlaygroundTerminal,
         name: "Terminal aexsh (Linux)",
         short_name: "Terminal",
         default_size: Vec2::new(560.0, 360.0),
@@ -95,6 +101,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "notes",
         app_type: AexOsAppType::Notepad,
         icon: "📝",
+        svg_icon: AppIcon::AexosNotes,
         name: "Bloc de Notas",
         short_name: "Notas",
         default_size: Vec2::new(480.0, 360.0),
@@ -103,6 +110,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "tasks",
         app_type: AexOsAppType::TaskManager,
         icon: "📊",
+        svg_icon: AppIcon::AdminSliders,
         name: "Monitor de Procesos",
         short_name: "Procesos",
         default_size: Vec2::new(500.0, 340.0),
@@ -111,6 +119,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "calc",
         app_type: AexOsAppType::Calculator,
         icon: "🧮",
+        svg_icon: AppIcon::ZLibsPackage,
         name: "Calculadora",
         short_name: "Calc",
         default_size: Vec2::new(320.0, 380.0),
@@ -119,6 +128,7 @@ const NATIVE_APPS: &[AppMeta] = &[
         id: "settings",
         app_type: AexOsAppType::Settings,
         icon: "⚙",
+        svg_icon: AppIcon::AexosSettings,
         name: "Ajustes y Perfiles",
         short_name: "Ajustes",
         default_size: Vec2::new(580.0, 420.0),
@@ -597,24 +607,41 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         .aexos_windows
                         .iter()
                         .any(|w| w.app_type == meta.app_type);
-                    let dot = if is_open { " ●" } else { "" };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(format!("{}\n{}{}", meta.icon, meta.short_name, dot))
-                            .size(11.8)
-                            .color(p.text_primary),
-                    )
-                    .fill(p.bg_surface.gamma_multiply(0.76))
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if is_open {
-                            p.accent_primary.gamma_multiply(0.7)
-                        } else {
-                            p.border_subtle.gamma_multiply(0.85)
-                        },
-                    ))
-                    .rounding(Rounding::same(10.0_f32))
-                    .min_size(Vec2::new(82.0, 68.0));
-                    let resp = ui.add(btn);
+                    let resp = egui::Frame::none()
+                        .fill(p.bg_surface.gamma_multiply(0.80))
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if is_open {
+                                p.accent_primary.gamma_multiply(0.75)
+                            } else {
+                                p.border_subtle.gamma_multiply(0.85)
+                            },
+                        ))
+                        .rounding(Rounding::same(10.0_f32))
+                        .inner_margin(egui::Margin::symmetric(6.0_f32, 8.0_f32))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(72.0, 56.0));
+                            ui.vertical_centered(|ui| {
+                                ui.add(svg_image(
+                                    meta.svg_icon,
+                                    24.0,
+                                    if is_open {
+                                        p.accent_primary
+                                    } else {
+                                        p.text_primary
+                                    },
+                                ));
+                                ui.add_space(4.0);
+                                let dot = if is_open { " ●" } else { "" };
+                                ui.label(
+                                    egui::RichText::new(format!("{}{}", meta.short_name, dot))
+                                        .size(11.5)
+                                        .color(p.text_primary),
+                                );
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -1953,37 +1980,11 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                     let is_focused = existing
                         .is_some_and(|w| !w.minimized && w.z_order == max_z);
 
-                    let btn = egui::Button::new(
-                        egui::RichText::new(if screen_w > 640.0 {
-                            format!("{} {}", meta.icon, meta.short_name)
-                        } else {
-                            meta.icon.to_string()
-                        })
-                        .small()
-                        .color(if is_focused {
-                            p.text_primary
-                        } else {
-                            p.text_secondary
-                        }),
-                    )
-                    .fill(if is_focused {
-                        p.bg_elevated
-                    } else if is_open {
-                        p.bg_surface
+                    let resp = if screen_w > 640.0 {
+                        svg_button(ui, p, meta.svg_icon, meta.short_name)
                     } else {
-                        Color32::TRANSPARENT
-                    })
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if is_focused {
-                            p.accent_primary.gamma_multiply(0.65)
-                        } else {
-                            Color32::TRANSPARENT
-                        },
-                    ))
-                    .rounding(Rounding::same(7.0_f32))
-                    .min_size(Vec2::new(34.0, 30.0));
-                    let resp = ui.add(btn);
+                        svg_square_button(ui, p, meta.svg_icon, 30.0)
+                    };
                     if is_open {
                         let ind_col = if is_focused {
                             p.accent_primary
@@ -2028,18 +2029,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 if pinned_apps.iter().any(|pid| pid == meta.id) {
                     continue;
                 }
-                let is_focused = !w.minimized && w.z_order == max_z;
-                let btn = egui::Button::new(
-                    egui::RichText::new(format!("{} {}", w.icon, meta.short_name)).small(),
-                )
-                .fill(if is_focused {
-                    p.bg_elevated
-                } else {
-                    p.bg_surface
-                })
-                .rounding(Rounding::same(7.0_f32))
-                .min_size(Vec2::new(34.0, 30.0));
-                if ui.add(btn).clicked() {
+                if svg_button(ui, p, meta.svg_icon, meta.short_name).clicked() {
                     w.minimized = !w.minimized;
                     if !w.minimized {
                         app.aexos_next_pid += 1;
@@ -2057,8 +2047,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                         .family(egui::FontFamily::Monospace)
                         .color(p.text_muted),
                 );
-                if ui
-                    .small_button("🔒")
+                if svg_square_button(ui, p, AppIcon::ShellLock, 26.0)
                     .on_hover_text("Bloquear sesión / Cambiar perfil")
                     .clicked()
                 {
@@ -2066,18 +2055,21 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                 }
                 if !app.offline_mode
                     && app.token.is_some()
-                    && ui
-                        .small_button("💾")
+                    && svg_square_button(ui, p, AppIcon::CanvasSave, 26.0)
                         .on_hover_text("Sincronizar escritorio en la nube")
                         .clicked()
                 {
                     save_prefs_now = true;
                 }
                 if screen_w > 540.0
-                    && ui
-                        .small_button(format!("@{}", profile_snapshot.username))
-                        .on_hover_text("Abrir ajustes de perfiles")
-                        .clicked()
+                    && svg_button(
+                        ui,
+                        p,
+                        AppIcon::ShellUser,
+                        &format!("@{}", profile_snapshot.username),
+                    )
+                    .on_hover_text("Abrir ajustes de perfiles")
+                    .clicked()
                 {
                     open_app = Some(AexOsAppType::Settings);
                 }
@@ -2146,10 +2138,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                         continue;
                                     }
                                     ui.horizontal(|ui| {
-                                        if ui
-                                            .button(format!("{}  {}", meta.icon, meta.name))
-                                            .clicked()
-                                        {
+                                        if svg_button(ui, p, meta.svg_icon, meta.name).clicked() {
                                             open_app = Some(meta.app_type);
                                             app.aexos_start_menu = false;
                                         }
@@ -2157,14 +2146,22 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if ui
-                                                    .small_button(if is_pin { "📌" } else { "＋" })
-                                                    .on_hover_text(if is_pin {
-                                                        "Desfijar de barra"
+                                                if svg_square_button(
+                                                    ui,
+                                                    p,
+                                                    if is_pin {
+                                                        AppIcon::ArisPin
                                                     } else {
-                                                        "Fijar en barra"
-                                                    })
-                                                    .clicked()
+                                                        AppIcon::ShellPlus
+                                                    },
+                                                    24.0,
+                                                )
+                                                .on_hover_text(if is_pin {
+                                                    "Desfijar de barra"
+                                                } else {
+                                                    "Fijar en barra"
+                                                })
+                                                .clicked()
                                                 {
                                                     toggle_pin_id = Some(meta.id.to_string());
                                                 }
@@ -2180,13 +2177,13 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                         .strong()
                                         .color(p.text_muted),
                                 );
-                                let studio_apps: &[(&str, &str, Route)] = &[
-                                    ("✨", "Aris IA", Route::Aris),
-                                    ("💬", "Mensajería", Route::Chat),
-                                    ("🎨", "Neon Canvas", Route::NeonCanvas),
-                                    ("📄", "Documentos", Route::Docs),
-                                    ("📺", "aexTube", Route::AexTube),
-                                    ("🧪", "Playground", Route::Playground),
+                                let studio_apps: &[(AppIcon, &str, Route)] = &[
+                                    (AppIcon::ArisSparkle, "Aris IA", Route::Aris),
+                                    (AppIcon::ChatBubble, "Mensajería", Route::Chat),
+                                    (AppIcon::CanvasBoard, "Neon Canvas", Route::NeonCanvas),
+                                    (AppIcon::DocsFile, "Documentos", Route::Docs),
+                                    (AppIcon::AexTubeLogo, "aexTube", Route::AexTube),
+                                    (AppIcon::PlaygroundCode, "Playground", Route::Playground),
                                 ];
                                 for (ico, lbl, rt) in studio_apps {
                                     if !q_low.is_empty()
@@ -2194,7 +2191,7 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                                     {
                                         continue;
                                     }
-                                    if ui.button(format!("{ico}  {lbl}")).clicked() {
+                                    if svg_button(ui, p, *ico, lbl).clicked() {
                                         nav_target = Some(*rt);
                                         app.aexos_start_menu = false;
                                     }
@@ -2217,7 +2214,9 @@ pub fn show(app: &mut AethravoxApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if danger_button(ui, p, "🔒 Bloquear").clicked() {
+                                    if svg_danger_button(ui, p, AppIcon::ShellLock, "Bloquear")
+                                        .clicked()
+                                    {
                                         lock_session = true;
                                         app.aexos_start_menu = false;
                                     }
@@ -2921,10 +2920,11 @@ fn show_lock_screen(
                                         .color(p.text_muted),
                                     );
                                     ui.add_space(8.0);
-                                    if primary_button(
+                                    if svg_primary_button(
                                         ui,
                                         p,
-                                        &format!("🔓 Iniciar como @{}", sel.username),
+                                        AppIcon::ShellLock,
+                                        &format!("Iniciar como @{}", sel.username),
                                     )
                                     .clicked()
                                     {
@@ -2940,10 +2940,11 @@ fn show_lock_screen(
                                         .color(p.success),
                                     );
                                     ui.add_space(8.0);
-                                    if primary_button(
+                                    if svg_primary_button(
                                         ui,
                                         p,
-                                        &format!("🔓 Entrar como @{}", sel.username),
+                                        AppIcon::ShellLock,
+                                        &format!("Entrar como @{}", sel.username),
                                     )
                                     .clicked()
                                     {
@@ -2955,7 +2956,7 @@ fn show_lock_screen(
                                 } else {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "🔒 Verifica la contraseña real de @{}",
+                                            "Verifica la contraseña real de @{}",
                                             sel.username
                                         ))
                                         .small()
@@ -2971,7 +2972,13 @@ fn show_lock_screen(
                                     let entered = pw_resp.lost_focus()
                                         && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                     ui.add_space(8.0);
-                                    if primary_button(ui, p, "🔓 Verificar y Entrar").clicked()
+                                    if svg_primary_button(
+                                        ui,
+                                        p,
+                                        AppIcon::ShellLock,
+                                        "Verificar y Entrar",
+                                    )
+                                    .clicked()
                                         || entered
                                     {
                                         switch_req = Some(AexosSwitchRequest {
